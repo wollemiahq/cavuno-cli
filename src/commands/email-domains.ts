@@ -106,7 +106,7 @@ export function registerEmailDomainsCommand(root: Command): void {
       )
       .option(
         '--sender-local-part <mailbox>',
-        'Mailbox before the @ (defaults to info)',
+        'Mailbox before the @ (defaults to hello)',
       )
       .action(async function (this: Command, host: string) {
         const client = getClient(this);
