@@ -3,6 +3,7 @@ import {
   type CavunoClientOptions,
   type IdempotencyOptions,
   createCavunoClient,
+  createFetchWithTimeout,
 } from './client.js';
 
 import type { paths } from './generated/openapi-types.js';
@@ -47,7 +48,7 @@ export interface SubscriberImportOptions {
 
 export function createSubscribersClient(opts: CavunoClientOptions) {
   const c: CavunoClient = createCavunoClient(opts);
-  const doFetch = opts.fetch ?? fetch;
+  const doFetch = createFetchWithTimeout(opts.fetch);
   const idempotencyHeader = ({ idempotencyKey }: IdempotencyOptions) => ({
     'Idempotency-Key': idempotencyKey,
   });

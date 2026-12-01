@@ -69,6 +69,64 @@ function assertApiKeyShape(key: string): void {
  * Per-domain ergonomic facades (`createJobsClient`, future `createCompaniesClient`,
  * etc.) wrap this for the most-common operations.
  */
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Wraps a fetch implementation with a default request timeout while honoring
+ * any caller-supplied AbortSignal on either `input` or `init`.
+ */
+export function createFetchWithTimeout(
+  baseFetch?: typeof fetch,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): typeof fetch {
+  return async (input, init) => {
+    const fetchImpl = baseFetch ?? globalThis.fetch;
+    const outerSignal =
+      init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const controller = new AbortController();
+
+    const onOuterAbort = () => {
+      controller.abort(
+        outerSignal?.reason ?? new DOMException('Aborted', 'AbortError'),
+      );
+    };
+
+    if (outerSignal?.aborted) {
+      onOuterAbort();
+      return fetchImpl(input, { ...init, signal: controller.signal });
+    }
+
+    outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      controller.abort(
+        new DOMException(
+          `Request timed out after ${timeoutMs}ms`,
+          'TimeoutError',
+        ),
+      );
+    }, timeoutMs);
+
+    if (
+      typeof timer === 'object' &&
+      'unref' in timer &&
+      typeof timer.unref === 'function'
+    ) {
+      timer.unref();
+    }
+
+    try {
+      return await fetchImpl(input, {
+        ...init,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+      outerSignal?.removeEventListener('abort', onOuterAbort);
+    }
+  };
+}
+
 export function createCavunoClient(opts: CavunoClientOptions) {
   assertApiKeyShape(opts.apiKey);
   return createOpenApiClient<paths>({
@@ -80,7 +138,7 @@ export function createCavunoClient(opts: CavunoClientOptions) {
       // convenience header.
       Authorization: `Bearer ${opts.apiKey}`,
     },
-    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    fetch: createFetchWithTimeout(opts.fetch),
   });
 }
 
