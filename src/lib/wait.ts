@@ -12,9 +12,82 @@ export interface WaitOptions {
 }
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
+const TRANSIENT_POLL_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const MAX_CONSECUTIVE_TRANSIENT_ERRORS = 3;
+const DEFAULT_POLL_REQUEST_TIMEOUT_MS = 30_000;
+const TRANSIENT_BACKOFF_BASE_MS = 300;
+const TRANSIENT_BACKOFF_MAX_MS = 5_000;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds >= 0
+      ? Math.ceil(seconds * 1_000)
+      : null;
+  }
+  const parsedDate = Date.parse(trimmed);
+  return Number.isNaN(parsedDate) ? null : Math.max(0, parsedDate - Date.now());
+}
+
+function computeTransientBackoffMs(
+  consecutiveErrors: number,
+  retryAfterHeader?: string | null,
+): number {
+  const cappedExp = Math.min(
+    TRANSIENT_BACKOFF_MAX_MS,
+    TRANSIENT_BACKOFF_BASE_MS * 2 ** Math.max(0, consecutiveErrors - 1),
+  );
+  const jittered = Math.floor(cappedExp * (0.5 + 0.5 * Math.random()));
+  const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+  if (
+    typeof retryAfterMs === 'number' &&
+    Number.isFinite(retryAfterMs) &&
+    retryAfterMs > 0
+  ) {
+    return Math.max(
+      jittered,
+      Math.min(
+        TRANSIENT_BACKOFF_MAX_MS,
+        Math.max(100, Math.floor(retryAfterMs)),
+      ),
+    );
+  }
+  return jittered;
+}
+
+async function withRequestTimeout<T>(
+  work: Promise<T>,
+  timeoutMs: number,
+  operationId: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(
+            `Operation ${operationId} poll timed out after ${timeoutMs}ms`,
+          );
+          err.name = 'TimeoutError';
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function parseIntArg(flag: string, min: number, max: number) {
@@ -106,10 +179,75 @@ export async function waitForOperation(params: {
   const intervalMs = params.intervalMs ?? 2000;
   const timeoutMs = params.timeoutMs ?? 3_600_000;
   const deadline = Date.now() + timeoutMs;
+  let consecutiveTransientErrors = 0;
+  let lastData: unknown = undefined;
+
+  const throwDeadlineExceeded = (): never => {
+    if (lastData !== undefined) {
+      print(lastData, format);
+    }
+    throw new CliError(
+      `operation ${id} did not reach a terminal state within ${timeoutMs}ms`,
+      11,
+    );
+  };
+
+  const handleTransientFailure = async (
+    retryAfterHeader: string | null | undefined,
+    rethrow: () => never,
+  ): Promise<void> => {
+    if (Date.now() >= deadline) {
+      throwDeadlineExceeded();
+    }
+    consecutiveTransientErrors += 1;
+    if (consecutiveTransientErrors > MAX_CONSECUTIVE_TRANSIENT_ERRORS) {
+      rethrow();
+    }
+    const backoffMs = computeTransientBackoffMs(
+      consecutiveTransientErrors,
+      retryAfterHeader,
+    );
+    const waitMs = Math.min(backoffMs, Math.max(0, deadline - Date.now()));
+    if (waitMs > 0) {
+      await sleep(waitMs);
+    }
+    if (Date.now() >= deadline) {
+      throwDeadlineExceeded();
+    }
+  };
 
   for (;;) {
-    const r = await client.get(id);
-    if (r.error) throw fromApiError(r.error, r.response);
+    const remainingBeforeCall = deadline - Date.now();
+    const requestTimeoutMs = Math.min(
+      DEFAULT_POLL_REQUEST_TIMEOUT_MS,
+      Math.max(1, remainingBeforeCall),
+    );
+
+    let r: Awaited<ReturnType<WaitClient['get']>>;
+    try {
+      r = await withRequestTimeout(client.get(id), requestTimeoutMs, id);
+    } catch (error) {
+      await handleTransientFailure(null, () => {
+        throw error;
+      });
+      continue;
+    }
+
+    if (r.error) {
+      if (TRANSIENT_POLL_STATUSES.has(r.response.status)) {
+        await handleTransientFailure(
+          r.response.headers?.get?.('retry-after'),
+          () => {
+            throw fromApiError(r.error, r.response);
+          },
+        );
+        continue;
+      }
+      throw fromApiError(r.error, r.response);
+    }
+
+    consecutiveTransientErrors = 0;
+    lastData = r.data;
     const op = r.data as { state?: string } | undefined;
     const state = op?.state;
     if (state && TERMINAL.has(state)) {
@@ -124,6 +262,9 @@ export async function waitForOperation(params: {
         11,
       );
     }
-    await sleep(intervalMs);
+    const sleepMs = Math.min(intervalMs, Math.max(0, deadline - Date.now()));
+    if (sleepMs > 0) {
+      await sleep(sleepMs);
+    }
   }
 }
