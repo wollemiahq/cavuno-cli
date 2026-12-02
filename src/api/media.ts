@@ -2,6 +2,7 @@ import {
   type CavunoClient,
   type CavunoClientOptions,
   createCavunoClient,
+  createFetchWithTimeout,
 } from './client.js';
 
 /**
@@ -29,6 +30,7 @@ export interface MediaUploadOptions {
 
 export function createMediaClient(opts: CavunoClientOptions) {
   const c: CavunoClient = createCavunoClient(opts);
+  const doFetch = createFetchWithTimeout(opts.fetch);
 
   const get = (path: string, query?: Record<string, unknown>) =>
     (
@@ -56,7 +58,7 @@ export function createMediaClient(opts: CavunoClientOptions) {
       if (opts.apiKey) headers['Authorization'] = `Bearer ${opts.apiKey}`;
       if (opts.accountId) headers['X-Cavuno-Account'] = opts.accountId;
 
-      const response = await fetch(url, {
+      const response = await doFetch(url, {
         method: 'POST',
         headers,
         body: formData,
