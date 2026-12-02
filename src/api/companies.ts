@@ -3,6 +3,7 @@ import {
   type CavunoClientOptions,
   type IdempotencyOptions,
   createCavunoClient,
+  createFetchWithTimeout,
 } from './client.js';
 
 /**
@@ -22,6 +23,7 @@ export type CompanyListQuery = Record<string, unknown> & {
 
 export function createCompaniesClient(opts: CavunoClientOptions) {
   const c: CavunoClient = createCavunoClient(opts);
+  const doFetch = createFetchWithTimeout(opts.fetch);
   // Untyped helpers — see header comment for typing strategy.
   const get = (path: string, query?: Record<string, unknown>) =>
     (
@@ -166,7 +168,7 @@ export function createCompaniesClient(opts: CavunoClientOptions) {
       const headers: Record<string, string> = {};
       if (opts.apiKey) headers['Authorization'] = `Bearer ${opts.apiKey}`;
       if (opts.accountId) headers['X-Cavuno-Account'] = opts.accountId;
-      const response = await fetch(url, {
+      const response = await doFetch(url, {
         method: 'POST',
         headers,
         body: formData,
