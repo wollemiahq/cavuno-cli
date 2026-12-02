@@ -87,4 +87,100 @@ describe('waitForOperation', () => {
       }),
     ).rejects.toMatchObject({ exitCode: 11 });
   });
+
+  it('tolerates up to 3 consecutive transient errors with backoff before succeeding', async () => {
+    vi.useFakeTimers();
+    try {
+      const get = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: undefined,
+          error: { error: { code: 'internal_error' } },
+          response: new Response(null, { status: 503 }),
+        })
+        .mockRejectedValueOnce(new TypeError('network reset'))
+        .mockResolvedValueOnce({
+          data: undefined,
+          error: { error: { code: 'rate_limited' } },
+          response: new Response(null, { status: 429 }),
+        })
+        .mockResolvedValueOnce(ok({ id: 'op_1', state: 'succeeded' }));
+
+      const promise = waitForOperation({
+        client: { get },
+        id: 'op_1',
+        format: 'json',
+        intervalMs: 100,
+        timeoutMs: 60_000,
+      });
+      await vi.runAllTimersAsync();
+      await expect(promise).resolves.toBeUndefined();
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts on the 4th consecutive transient error', async () => {
+    vi.useFakeTimers();
+    try {
+      const get = vi.fn().mockResolvedValue({
+        data: undefined,
+        error: { error: { code: 'internal_error' } },
+        response: new Response(null, { status: 503 }),
+      });
+
+      const promise = waitForOperation({
+        client: { get },
+        id: 'op_1',
+        format: 'json',
+        intervalMs: 100,
+        timeoutMs: 60_000,
+      });
+      const assertion = expect(promise).rejects.toThrow();
+      await vi.runAllTimersAsync();
+      await assertion;
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry non-transient 404 errors', async () => {
+    const get = vi.fn().mockResolvedValue({
+      data: undefined,
+      error: { error: { code: 'operations_not_found' } },
+      response: new Response(null, { status: 404 }),
+    });
+
+    await expect(
+      waitForOperation({
+        client: { get },
+        id: 'op_1',
+        format: 'json',
+        intervalMs: 100,
+        timeoutMs: 60_000,
+      }),
+    ).rejects.toThrow();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds a stalled poll request by remaining timeoutMs', async () => {
+    vi.useFakeTimers();
+    try {
+      const get = vi.fn(() => new Promise<never>(() => undefined));
+      const promise = waitForOperation({
+        client: { get },
+        id: 'op_1',
+        format: 'json',
+        intervalMs: 100,
+        timeoutMs: 250,
+      });
+      const assertion = expect(promise).rejects.toMatchObject({ exitCode: 11 });
+      await vi.advanceTimersByTimeAsync(250);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

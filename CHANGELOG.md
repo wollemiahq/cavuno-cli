@@ -3,6 +3,28 @@
 This changelog records changes that affect installation, commands, API
 compatibility, or automation behavior.
 
+## 1.34.0 — 2026-12-02
+
+- **`cavuno automations`** manages the emails that go out when something
+  happens on a board, both the defaults and your own: `list`, `get` (by ID or
+  a default key such as `new_application`), `create` a draft from a trigger
+  and an optional step graph file, `update` from a JSON file, `email` to write
+  a Send email step's subject, preview text and body, `duplicate`, and `test`
+  to run the latest edits once for the most recent record or a sample without
+  sending anything. `publish` turns an automation on or resumes it with the
+  latest edits, `pause` holds everyone at their step, `stop` turns it off,
+  and `delete` removes a draft or turned-off automation; `publish`, `stop`
+  and `delete` ask for confirmation unless you pass `--yes`. `enrolments`
+  lists the people going, or who went, through one, filtered by `--status`.
+  Edits to a live automation wait in a draft until you publish.
+- `cavuno email-domains` now defaults the sender mailbox to `hello` instead
+  of `info` when `--sender-local-part` is not given.
+- Every API request gives up after 30 seconds instead of waiting
+  indefinitely.
+- `--wait` on long-running operations retries a status poll that times out
+  or returns 408, 429 or 5xx, up to three times in a row with backoff that
+  honours `Retry-After`, instead of failing the command.
+
 ## 1.33.0 — 2026-11-25
 
 - `cavuno media upload` takes two more purposes: `help_image`, an image for
