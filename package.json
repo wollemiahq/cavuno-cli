@@ -65,7 +65,7 @@
     "openapi-fetch": "^0.13.0"
   },
   "devDependencies": {
-    "@types/node": "24.9.1",
+    "@types/node": "26.6.11",
     "tsup": "^8.4.0",
     "tsx": "^4.23.15",
     "vitest": "^5.1.0",
