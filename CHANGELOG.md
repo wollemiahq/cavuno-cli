@@ -3,6 +3,12 @@
 This changelog records changes that affect installation, commands, API
 compatibility, or automation behavior.
 
+## 1.34.1 — 2026-12-07
+
+- No user-facing changes. Internal release tooling only (public repository
+  lockfiles regenerated for tsx 4.23.15); commands, installation, and
+  automation behavior are unchanged.
+
 ## 1.34.0 — 2026-12-02
 
 - **`cavuno automations`** manages the emails that go out when something
