@@ -34,6 +34,7 @@ import { registerPlansCommand } from './commands/plans.js';
 import { registerRedirectsCommand } from './commands/redirects.js';
 import { registerReportingCommand } from './commands/reporting.js';
 import { registerSalesLedPlansCommand } from './commands/sales-led-plans.js';
+import { registerSeoCommand } from './commands/seo.js';
 import { registerSettingsCommand } from './commands/settings.js';
 import { registerSubscribersCommand } from './commands/subscribers.js';
 import { registerSystemEmailsCommand } from './commands/system-emails.js';
@@ -70,6 +71,7 @@ export const PUBLIC_GROUPS = [
   'plans',
   'transactions',
   'indexing',
+  'seo',
   'imports',
   'job-feeds',
   'backfill',
@@ -132,6 +134,7 @@ export function createCliProgram(version: string) {
   registerTransactionsCommand(program);
   registerCouponsCommand(program);
   registerIndexingCommand(program);
+  registerSeoCommand(program);
   registerMediaCommand(program);
   registerImportsCommand(program);
   registerJobFeedsCommand(program);
