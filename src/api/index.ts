@@ -54,6 +54,15 @@ export {
   type ReportingProvider,
 } from './reporting.js';
 export { createIndexingClient, type IndexingClient } from './indexing.js';
+export {
+  createSeoClient,
+  SEO_REQUEST_TIMEOUT_MS,
+  type SeoClient,
+  type SerpBriefBody,
+  type SeoKeywordsBody,
+  type SeoCompetitorsBody,
+  type SeoAiVisibilityBody,
+} from './seo.js';
 export { createBillingClient, type BillingClient } from './billing.js';
 export {
   createPlansClient,
