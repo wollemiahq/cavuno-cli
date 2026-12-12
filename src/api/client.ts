@@ -29,6 +29,10 @@ export interface CavunoClientOptions {
   /** Optional extra headers to merge into every request. */
   headers?: Record<string, string>;
   /**
+   * Optional request timeout in milliseconds (defaults to 30,000ms).
+   */
+  timeoutMs?: number;
+  /**
    * Optional `fetch` override. Defaults to the global `fetch`. Useful for
    * tests (mock fetch) and for runtime environments where a custom fetch
    * (e.g. Node 18 polyfill, server-side rendering) is required.
@@ -138,7 +142,7 @@ export function createCavunoClient(opts: CavunoClientOptions) {
       // convenience header.
       Authorization: `Bearer ${opts.apiKey}`,
     },
-    fetch: createFetchWithTimeout(opts.fetch),
+    fetch: createFetchWithTimeout(opts.fetch, opts.timeoutMs),
   });
 }
 
