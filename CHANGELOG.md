@@ -3,6 +3,18 @@
 This changelog records changes that affect installation, commands, API
 compatibility, or automation behavior.
 
+## 1.34.3 — 2026-12-12
+
+- Use `cavuno seo serp-brief` to research a search term, `cavuno seo keywords`
+  to find keyword opportunities, `cavuno seo competitors` to compare domains,
+  and `cavuno seo ai-visibility` to check visibility in AI search results.
+
+## 1.34.2 — 2026-12-08
+
+- No user-facing changes. Internal release tooling only (public repository
+  lockfiles regenerated for @types/node 26.6.11); commands, installation, and
+  automation behavior are unchanged.
+
 ## 1.34.1 — 2026-12-07
 
 - No user-facing changes. Internal release tooling only (public repository
