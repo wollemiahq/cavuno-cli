@@ -1,6 +1,6 @@
 {
-  "version": "1.34.1",
-  "generatedAt": "2026-11-28T23:51:23.966Z",
+  "version": "1.34.2",
+  "generatedAt": "2026-12-10T10:14:45.440Z",
   "groups": [
     {
       "name": "auth",
@@ -5881,6 +5881,224 @@
             "cavuno indexing disable-indexnow"
           ],
           "mapsTo": "POST /v1/integrations/indexing/toggle-indexnow"
+        }
+      ]
+    },
+    {
+      "name": "seo",
+      "description": "Live SEO and AI search (AEO) research: SERP briefs, keyword discovery/gaps, organic competitors, and AI visibility.",
+      "commands": [
+        {
+          "name": "serp-brief",
+          "description": "Run a live Google top-10 SERP brief with parsed competitor outlines, consensus topics, People Also Ask, AI Overview citations, and a winnability verdict.",
+          "synopsis": "cavuno seo serp-brief <keyword> [options]",
+          "arguments": [
+            {
+              "name": "keyword",
+              "description": "Target search query to analyze",
+              "required": true,
+              "variadic": false
+            }
+          ],
+          "options": [
+            {
+              "flags": "--country <code>",
+              "description": "Country code (e.g. US, GB, AU; default US)",
+              "required": false
+            },
+            {
+              "flags": "--location-code <n>",
+              "description": "Numeric location code (overrides --country)",
+              "required": false
+            },
+            {
+              "flags": "--language-code <code>",
+              "description": "Two-letter language code (default en)",
+              "required": false
+            },
+            {
+              "flags": "--no-domain-authority",
+              "description": "Skip domain authority scoring for the top-10 results and board domain",
+              "required": false
+            },
+            {
+              "flags": "--idempotency-key <key>",
+              "description": "Reuse this key when retrying the same logical mutation",
+              "required": false
+            }
+          ],
+          "examples": [
+            "cavuno seo serp-brief \"remote nurse practitioner jobs\"",
+            "cavuno seo serp-brief \"venture capital investment memo template\" --country US",
+            "cavuno seo serp-brief \"fractional cfo salary\" --no-domain-authority"
+          ],
+          "mapsTo": "POST /v1/seo/serp-brief"
+        },
+        {
+          "name": "keywords",
+          "description": "Discover keywords from a seed topic, pull a competitor domain’s top keywords, run a content-gap comparison, or batch-score up to 100 keywords.",
+          "synopsis": "cavuno seo keywords [options]",
+          "arguments": [],
+          "options": [
+            {
+              "flags": "--seed <keyword>",
+              "description": "Seed keyword or topic to expand",
+              "required": false
+            },
+            {
+              "flags": "--competitor <domain>",
+              "description": "Competitor domain to inspect (or pair with --gap-against / --compare-to-board)",
+              "required": false
+            },
+            {
+              "flags": "--gap-against <domain>",
+              "description": "Baseline domain for content-gap comparison (requires --competitor)",
+              "required": false
+            },
+            {
+              "flags": "--compare-to-board",
+              "description": "Compare --competitor against this board’s active custom domain",
+              "required": false
+            },
+            {
+              "flags": "--keywords <list>",
+              "description": "Comma-separated list of 1–100 keywords to batch-score in one call",
+              "required": false
+            },
+            {
+              "flags": "--country <code>",
+              "description": "Country code (e.g. US, GB, AU; default US)",
+              "required": false
+            },
+            {
+              "flags": "--location-code <n>",
+              "description": "Numeric location code (overrides --country)",
+              "required": false
+            },
+            {
+              "flags": "--language-code <code>",
+              "description": "Two-letter language code (default en)",
+              "required": false
+            },
+            {
+              "flags": "--limit <n>",
+              "description": "Max keyword ideas for seed, competitor, or gap modes (5–50, default 25)",
+              "required": false
+            },
+            {
+              "flags": "--idempotency-key <key>",
+              "description": "Reuse this key when retrying the same logical mutation",
+              "required": false
+            }
+          ],
+          "examples": [
+            "cavuno seo keywords --seed \"remote rust jobs\" --limit 25",
+            "cavuno seo keywords --competitor wellfound.com --compare-to-board",
+            "cavuno seo keywords --keywords \"rust developer salary,how to hire rust engineers\""
+          ],
+          "mapsTo": "POST /v1/seo/keywords"
+        },
+        {
+          "name": "competitors",
+          "description": "Discover domains overlapping with your job board (or a specified domain) in Google organic search.",
+          "synopsis": "cavuno seo competitors [options]",
+          "arguments": [],
+          "options": [
+            {
+              "flags": "--domain <domain>",
+              "description": "Domain to inspect (omit to use this board’s active custom domain)",
+              "required": false
+            },
+            {
+              "flags": "--country <code>",
+              "description": "Country code (e.g. US, GB, AU; default US)",
+              "required": false
+            },
+            {
+              "flags": "--location-code <n>",
+              "description": "Numeric location code (overrides --country)",
+              "required": false
+            },
+            {
+              "flags": "--language-code <code>",
+              "description": "Two-letter language code (default en)",
+              "required": false
+            },
+            {
+              "flags": "--limit <n>",
+              "description": "Max competitor domains to return (5–30, default 15)",
+              "required": false
+            },
+            {
+              "flags": "--idempotency-key <key>",
+              "description": "Reuse this key when retrying the same logical mutation",
+              "required": false
+            }
+          ],
+          "examples": [
+            "cavuno seo competitors",
+            "cavuno seo competitors --domain weworkremotely.com --limit 15"
+          ],
+          "mapsTo": "POST /v1/seo/competitors"
+        },
+        {
+          "name": "ai-visibility",
+          "description": "Check AI search (AEO) mentions, top cited domains and pages, and AI search volume across ChatGPT (US English) and Google AI Overviews.",
+          "synopsis": "cavuno seo ai-visibility [options]",
+          "arguments": [],
+          "options": [
+            {
+              "flags": "--keyword <text>",
+              "description": "Topic or query to inspect",
+              "required": false
+            },
+            {
+              "flags": "--domain <domain>",
+              "description": "Domain to inspect (omit both --keyword and --domain to inspect this board’s active custom domain)",
+              "required": false
+            },
+            {
+              "flags": "--platform <platform>",
+              "description": "AI platform: chat_gpt (US English) or google (default chat_gpt)",
+              "required": false
+            },
+            {
+              "flags": "--country <code>",
+              "description": "Country code (e.g. US, GB, AU; default US)",
+              "required": false
+            },
+            {
+              "flags": "--location-code <n>",
+              "description": "Numeric location code (overrides --country)",
+              "required": false
+            },
+            {
+              "flags": "--language-code <code>",
+              "description": "Two-letter language code (default en)",
+              "required": false
+            },
+            {
+              "flags": "--no-top-pages",
+              "description": "Skip individual top cited URLs and return aggregate mentions + top cited domains only",
+              "required": false
+            },
+            {
+              "flags": "--limit <n>",
+              "description": "Max top cited pages to return (3–25, default 10)",
+              "required": false
+            },
+            {
+              "flags": "--idempotency-key <key>",
+              "description": "Reuse this key when retrying the same logical mutation",
+              "required": false
+            }
+          ],
+          "examples": [
+            "cavuno seo ai-visibility",
+            "cavuno seo ai-visibility --keyword \"climate tech jobs\" --platform google",
+            "cavuno seo ai-visibility --domain weworkremotely.com --platform chat_gpt"
+          ],
+          "mapsTo": "POST /v1/seo/ai-visibility"
         }
       ]
     },
