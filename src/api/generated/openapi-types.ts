@@ -6319,9 +6319,49 @@ export interface paths {
         put?: never;
         /**
          * Analyze top-10 Google SERP, consensus topics, winnability, and AI search (AEO) signals
-         * @description Runs a cached SEO and AI search (AEO) competitive brief for a target keyword: fetches the poisoning-protected Google top-10 SERP (including People Also Ask, Discussions & Forums, and AI Overview citations), keyword volume/intent metrics, parsed full body text and H1–H3 outlines from ranking pages, an explicit go/pivot topic verdict, and optional domain authority ranks comparing your board against the top 10. Served free (0 AI credits) on 14–30 day cache hits; cache misses settle against unified AI credits (~0.1–0.3 credits, refunded on error).
+         * @description This synchronous endpoint waits for the entire analysis. Prefer `POST /v1/seo/serp-brief/jobs` with the same body, then poll `GET /v1/seo/serp-brief/jobs/{id}` to avoid request timeouts. Runs a cached SEO and AI search (AEO) competitive brief for a target keyword: fetches the poisoning-protected Google top-10 SERP (including People Also Ask, Discussions & Forums, and AI Overview citations), keyword volume/intent metrics, parsed full body text and H1–H3 outlines from ranking pages, an explicit go/pivot topic verdict, and optional domain authority ranks comparing your board against the top 10. Served free (0 AI credits) on 14–30 day cache hits; cache misses settle against unified AI credits (~0.1–0.3 credits, refunded on error).
          */
         post: operations["generateSeoSerpBrief"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/seo/serp-brief/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an asynchronous SERP and AEO brief
+         * @description Preferred way to generate a competitive brief. Resolves Google redirect URLs in the background. Identical in-progress requests on the same account share one job and charge. Cached briefs return immediately for free. Reuse the same `Idempotency-Key` when retrying submission. While `status` is `processing`, poll `GET /v1/seo/serp-brief/jobs/{id}` rather than submitting again. Job IDs are retained for 14 days from creation.
+         */
+        post: operations["createSeoSerpBriefJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/seo/serp-brief/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a SERP brief job and its analysis
+         * @description Poll while `status` is `processing`. Read `result` on `completed` or `error` on `failed`. Both terminal states return HTTP 200.
+         */
+        get: operations["getSeoSerpBriefJob"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16471,6 +16511,11 @@ export interface components {
             };
             /** @description Top organic SERP results enriched with parsed outlines and authority ranks. */
             topResults: {
+                /**
+                 * @description Estimated type of this individual page. Use editorial pages for topic coverage, forum threads for reader questions and job listings for job-search intent.
+                 * @enum {string}
+                 */
+                pageType: "editorial" | "job_listing" | "employer_profile" | "forum" | "video" | "other";
                 /** @description 1-based organic ranking position. */
                 rank: number;
                 /**
@@ -16509,13 +16554,13 @@ export interface components {
                 /** @description Cleaned main-body text extracted from the ranking page (capped at ~6,500 chars) for deep competitive content-gap analysis. */
                 bodyText?: string | null;
             }[];
-            /** @description Table-stakes subtopics covered across multiple parsed top-10 pages. */
+            /** @description Common subtopics from parsed editorial pages in the top 10. */
             consensusTopics: {
                 /** @description Representative heading for the consensus topic. */
                 topic: string;
-                /** @description Number of parsed top-10 pages covering this topic. */
+                /** @description Number of parsed editorial pages covering this topic. */
                 coveredByCount: number;
-                /** @description Percentage of parsed top-10 pages covering this topic. */
+                /** @description Percentage of parsed editorial pages covering this topic. */
                 sharePct: number;
                 /** @description Sample H2/H3 headings from ranking pages in this cluster. */
                 exampleHeadings: string[];
@@ -16537,7 +16582,7 @@ export interface components {
                     /** @description Domain cited in the People Also Ask answer. */
                     sourceDomain?: string;
                 }[];
-                /** @description Community and forum threads surfaced in Google Discussions & Forums for real user objections and AEO signals. */
+                /** @description Threads from Google Discussions & Forums and organic results, for reader questions and objections. */
                 discussionsAndForums: {
                     /** @description Forum or community platform name (for example, Reddit). */
                     source: string;
@@ -16564,13 +16609,29 @@ export interface components {
                     /** @description Text of the featured snippet. */
                     snippet?: string;
                 };
-                /** @description Median word count across parsed top-10 pages. */
+                /** @description Median word count across parsed editorial pages over 100 words. */
                 medianWordCount: number | null;
                 /** @description All SERP feature types detected on the Google results page. */
                 serpFeatures: string[];
             };
             /** @description Recommended Information Gain and Pain-Point SEO angles tailored to a job board. */
             painPointAngles: string[];
+        };
+        SerpBriefJob: {
+            /** @enum {string} */
+            object: "seo_serp_brief_job";
+            /** @description ID to use when polling this job. */
+            id: string;
+            /** @enum {string} */
+            status: "processing" | "completed" | "failed";
+            result?: components["schemas"]["SerpBriefAnalysis"] & unknown;
+            /** @description The reason the analysis failed. */
+            error?: {
+                code: string;
+                message: string;
+                /** @description Seconds to wait before starting another job after a provider rate limit. */
+                retryAfterSeconds?: number;
+            };
         };
         SetPlanFeaturesBody: {
             /** @description Full replacement set of typed Cavuno capability key/value pairs for the plan. Values for keys outside this vocabulary (custom attributes set in the dashboard) are kept. */
@@ -38578,6 +38639,89 @@ export interface operations {
             };
             /** @description SEO research provider not configured on this deployment. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createSeoSerpBriefJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyzeSerpBriefBody"];
+            };
+        };
+        responses: {
+            /** @description Current job status and, when available, the analysis or failure. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SerpBriefJob"];
+                };
+            };
+            /** @description Validation error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Caller lacks `blog.manage` permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSeoSerpBriefJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque job ID returned by POST /v1/seo/serp-brief/jobs. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current job status and, when available, the analysis or failure. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SerpBriefJob"];
+                };
+            };
+            /** @description Caller lacks `blog.manage` permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description SERP brief job not found for this account. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
