@@ -3,6 +3,13 @@
 This changelog records changes that affect installation, commands, API
 compatibility, or automation behavior.
 
+## 1.35.0 — 2026-12-15
+
+- `cavuno seo serp-brief` now waits for a background job. If you stop waiting,
+  use `cavuno seo serp-brief --resume <id>` to retrieve the same brief.
+- Briefs distinguish articles from job listings, forum discussions and other
+  pages, even when they share a domain.
+
 ## 1.34.3 — 2026-12-12
 
 - Use `cavuno seo serp-brief` to research a search term, `cavuno seo keywords`

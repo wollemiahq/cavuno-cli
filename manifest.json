@@ -1,6 +1,6 @@
 {
-  "version": "1.34.3",
-  "generatedAt": "2026-12-10T10:14:45.440Z",
+  "version": "1.35.0",
+  "generatedAt": "2026-12-14T23:10:35.692Z",
   "groups": [
     {
       "name": "auth",
@@ -5891,16 +5891,21 @@
         {
           "name": "serp-brief",
           "description": "Run a live Google top-10 SERP brief with parsed competitor outlines, consensus topics, People Also Ask, AI Overview citations, and a winnability verdict.",
-          "synopsis": "cavuno seo serp-brief <keyword> [options]",
+          "synopsis": "cavuno seo serp-brief [keyword] [options]",
           "arguments": [
             {
               "name": "keyword",
               "description": "Target search query to analyze",
-              "required": true,
+              "required": false,
               "variadic": false
             }
           ],
           "options": [
+            {
+              "flags": "--resume <id>",
+              "description": "Wait for an existing SERP brief job by ID",
+              "required": false
+            },
             {
               "flags": "--country <code>",
               "description": "Country code (e.g. US, GB, AU; default US)",
@@ -5929,10 +5934,11 @@
           ],
           "examples": [
             "cavuno seo serp-brief \"remote nurse practitioner jobs\"",
+            "cavuno seo serp-brief --resume job_123",
             "cavuno seo serp-brief \"venture capital investment memo template\" --country US",
             "cavuno seo serp-brief \"fractional cfo salary\" --no-domain-authority"
           ],
-          "mapsTo": "POST /v1/seo/serp-brief"
+          "mapsTo": "POST /v1/seo/serp-brief/jobs"
         },
         {
           "name": "keywords",

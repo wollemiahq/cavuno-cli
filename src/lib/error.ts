@@ -36,6 +36,7 @@ const EXIT_CODE_BY_REASON: Record<string, number> = {
   auth_unauthenticated: 1,
   auth_forbidden: 3,
   validation_bad_request: 2,
+  seo_serp_brief_job_not_found: 4,
   settings_conflicting_fields: 2,
   settings_custom_field_type_immutable: 2,
   settings_ai_fill_running: 7,

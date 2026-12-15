@@ -51,6 +51,18 @@ export function createSeoClient(opts: CavunoClientOptions) {
         body,
         headers: headersFor(idempotency),
       }),
+    /** POST /v1/seo/serp-brief/jobs */
+    createSerpBriefJob: (
+      body: SerpBriefBody,
+      idempotency?: Partial<IdempotencyOptions>,
+    ) =>
+      c.POST('/seo/serp-brief/jobs', {
+        body,
+        headers: headersFor(idempotency),
+      }),
+    /** GET /v1/seo/serp-brief/jobs/{id} */
+    getSerpBriefJob: (id: string) =>
+      c.GET('/seo/serp-brief/jobs/{id}', { params: { path: { id } } }),
     /** POST /v1/seo/keywords */
     keywords: (
       body: SeoKeywordsBody,

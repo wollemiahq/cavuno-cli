@@ -8,7 +8,7 @@ import {
   type SerpBriefBody,
 } from '../api/seo.js';
 import { annotate } from '../lib/annotate.js';
-import { resolveAuth } from '../lib/auth.js';
+import { CliError, resolveAuth } from '../lib/auth.js';
 import { fromApiError } from '../lib/error.js';
 import {
   resolveIdempotency,
@@ -47,6 +47,56 @@ function splitCsv(value: string): string[] {
     .filter(Boolean);
 }
 
+async function waitForSerpBrief(
+  client: ReturnType<typeof createSeoClient>,
+  request: SerpBriefBody | string,
+  opts: IdempotencyOptions,
+) {
+  let reply =
+    typeof request === 'string'
+      ? await client.getSerpBriefJob(request)
+      : await client.createSerpBriefJob(request, resolveIdempotency(opts));
+  const deadline = Date.now() + 6 * 60_000;
+  let announced = false;
+  for (;;) {
+    if (reply.error) throw fromApiError(reply.error, reply.response);
+    const job = reply.data;
+    if (job?.status === 'completed' && job.result) return job.result;
+    if (job?.status === 'failed' && job.error) {
+      const { code, message, retryAfterSeconds } = job.error;
+      const retry = retryAfterSeconds
+        ? `\n  retry-after: ${retryAfterSeconds}s`
+        : '';
+      const exit =
+        code === 'ai_credits_exhausted'
+          ? 5
+          : code === 'dataforseo_rate_limited'
+            ? 6
+            : code === 'invalid_input'
+              ? 2
+              : 10;
+      throw new CliError(
+        `SERP brief job ${job.id} failed: ${code}: ${message}${retry}`,
+        exit,
+      );
+    }
+    if (job?.status !== 'processing' || !job.id) {
+      throw new CliError('Invalid SERP brief job response', 10);
+    }
+    if (!announced) {
+      console.error(
+        `SERP brief processing. Resume with: cavuno seo serp-brief --resume ${job.id}`,
+      );
+      announced = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    if (Date.now() >= deadline) {
+      throw new CliError(`Timed out waiting for SERP brief job ${job.id}`, 11);
+    }
+    reply = await client.getSerpBriefJob(job.id);
+  }
+}
+
 export function registerSeoCommand(root: Command): void {
   const seo = root
     .command('seo')
@@ -61,7 +111,8 @@ export function registerSeoCommand(root: Command): void {
         .description(
           'Run a live Google top-10 SERP brief with parsed competitor outlines, consensus topics, People Also Ask, AI Overview citations, and a winnability verdict.',
         )
-        .argument('<keyword>', 'Target search query to analyze')
+        .argument('[keyword]', 'Target search query to analyze')
+        .option('--resume <id>', 'Wait for an existing SERP brief job by ID')
         .option(
           '--country <code>',
           'Country code (e.g. US, GB, AU; default US)',
@@ -79,15 +130,27 @@ export function registerSeoCommand(root: Command): void {
           '--no-domain-authority',
           'Skip domain authority scoring for the top-10 results and board domain',
         ),
-    ).action(async function (this: Command, keyword: string) {
+    ).action(async function (this: Command, keyword?: string) {
       const opts = this.opts<
         {
+          resume?: string;
           country?: string;
           locationCode?: number;
           languageCode?: string;
           domainAuthority?: boolean;
         } & IdempotencyOptions
       >();
+      if (opts.resume !== undefined) {
+        if (!opts.resume.trim() || keyword !== undefined) {
+          throw new CliError('Use --resume <id> without a keyword', 2);
+        }
+        print(
+          await waitForSerpBrief(getClient(this), opts.resume, opts),
+          getFormat(this),
+        );
+        return;
+      }
+      if (!keyword) throw new CliError('Provide a keyword or --resume <id>', 2);
       const body: SerpBriefBody = {
         keyword,
         ...(opts.country !== undefined ? { country: opts.country } : {}),
@@ -101,17 +164,16 @@ export function registerSeoCommand(root: Command): void {
           ? { includeDomainAuthority: false }
           : {}),
       };
-      const { data, error, response } = await getClient(this).serpBrief(
-        body,
-        resolveIdempotency(opts),
+      print(
+        await waitForSerpBrief(getClient(this), body, opts),
+        getFormat(this),
       );
-      if (error) throw fromApiError(error, response);
-      print(data, getFormat(this));
     }),
     {
-      mapsTo: 'POST /v1/seo/serp-brief',
+      mapsTo: 'POST /v1/seo/serp-brief/jobs',
       examples: [
         'cavuno seo serp-brief "remote nurse practitioner jobs"',
+        'cavuno seo serp-brief --resume job_123',
         'cavuno seo serp-brief "venture capital investment memo template" --country US',
         'cavuno seo serp-brief "fractional cfo salary" --no-domain-authority',
       ],
