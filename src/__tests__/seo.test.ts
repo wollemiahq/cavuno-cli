@@ -1,23 +1,38 @@
 import { Command } from 'commander';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerSeoCommand } from '../commands/seo.js';
 
-const serpBrief = vi.fn();
+const createSerpBriefJob = vi.fn();
+const getSerpBriefJob = vi.fn();
+const job = { object: 'seo_serp_brief_job', id: 'job_1' };
+const processing = { ...job, status: 'processing' };
+const result = {
+  object: 'seo_serp_brief',
+  cached: false,
+  creditsUsed: 0.3,
+  topResults: [
+    { domain: 'indeed.com', pageType: 'editorial' },
+    { domain: 'indeed.com', pageType: 'job_listing' },
+  ],
+};
+const completed = { ...job, status: 'completed', result };
 const keywords = vi.fn();
 const competitors = vi.fn();
 const aiVisibility = vi.fn();
 
 vi.mock('../api/seo.js', () => ({
   createSeoClient: () => ({
-    serpBrief,
+    createSerpBriefJob,
+    getSerpBriefJob,
     keywords,
     competitors,
     aiVisibility,
   }),
 }));
 
-vi.mock('../lib/auth.js', () => ({
+vi.mock('../lib/auth.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/auth.js')>()),
   resolveAuth: () => ({
     apiKey: 'cavuno_live_abcdefghijklmnop_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     baseUrl: 'http://localhost:3000/api/v1',
@@ -31,13 +46,15 @@ function buildProgram() {
   return program;
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
-  serpBrief.mockResolvedValue({
-    data: { object: 'seo_serp_brief', cached: false, creditsUsed: 0.3 },
-    error: undefined,
-    response: new Response(),
-  });
+  createSerpBriefJob.mockResolvedValue({ data: completed });
+  getSerpBriefJob.mockResolvedValue({ data: completed });
   keywords.mockResolvedValue({
     data: { object: 'seo_keyword_discovery', cached: false, creditsUsed: 0.1 },
     error: undefined,
@@ -74,7 +91,8 @@ describe('cavuno seo', () => {
       { from: 'user' },
     );
 
-    expect(serpBrief).toHaveBeenCalledWith(
+    expect(getSerpBriefJob).not.toHaveBeenCalled();
+    expect(createSerpBriefJob).toHaveBeenCalledWith(
       {
         keyword: 'venture capital investment memo template',
         country: 'US',
@@ -83,6 +101,83 @@ describe('cavuno seo', () => {
       },
       { idempotencyKey: 'idem-brief-1' },
     );
+  });
+
+  it('prints the resume command once on stderr and only the analysis on stdout', async () => {
+    vi.useFakeTimers();
+    const stdout = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
+    createSerpBriefJob.mockResolvedValueOnce({ data: processing });
+    getSerpBriefJob.mockResolvedValueOnce({ data: processing });
+    const run = buildProgram().parseAsync(['seo', 'serp-brief', 'jobs'], {
+      from: 'user',
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringContaining('--resume job_1'),
+    );
+    expect(stdout).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync();
+    await run;
+    expect(stderr).toHaveBeenCalledTimes(1);
+    expect(createSerpBriefJob).toHaveBeenCalledTimes(1);
+    expect(getSerpBriefJob.mock.calls).toEqual([['job_1'], ['job_1']]);
+    expect(stdout.mock.calls).toEqual([[JSON.stringify(result, null, 2)]]);
+  });
+
+  it('reports an expired job as missing', async () => {
+    getSerpBriefJob.mockResolvedValueOnce({
+      error: { error: { code: 'seo_serp_brief_job_not_found' } },
+      response: new Response(null, { status: 404 }),
+    });
+    await expect(
+      buildProgram().parseAsync(['seo', 'serp-brief', '--resume', 'expired'], {
+        from: 'user',
+      }),
+    ).rejects.toMatchObject({ exitCode: 4 });
+  });
+
+  it.each([
+    ['dataforseo_upstream_error', 10],
+    ['ai_credits_exhausted', 5],
+    ['dataforseo_rate_limited', 6],
+  ] as const)('resumes by GET only and reports %s', async (code, exitCode) => {
+    getSerpBriefJob.mockResolvedValueOnce({
+      data: {
+        ...job,
+        status: 'failed',
+        error: {
+          code,
+          message: 'Lookup failed',
+          retryAfterSeconds: exitCode === 6 ? 45 : undefined,
+        },
+      },
+    });
+    await expect(
+      buildProgram().parseAsync(['seo', 'serp-brief', '--resume', 'job_1'], {
+        from: 'user',
+      }),
+    ).rejects.toMatchObject({
+      exitCode,
+      message: expect.stringContaining(
+        exitCode === 6 ? 'retry-after: 45s' : `${code}: Lookup failed`,
+      ),
+    });
+    expect(createSerpBriefJob).not.toHaveBeenCalled();
+    expect(getSerpBriefJob.mock.calls).toEqual([['job_1']]);
+  });
+
+  it('stops polling an unfinished job after six minutes', async () => {
+    vi.useFakeTimers();
+    getSerpBriefJob.mockResolvedValue({ data: processing });
+    const run = buildProgram().parseAsync(
+      ['seo', 'serp-brief', '--resume', 'job_1'],
+      { from: 'user' },
+    );
+    const failure = expect(run).rejects.toMatchObject({ exitCode: 11 });
+    await vi.advanceTimersByTimeAsync(360_000);
+    await failure;
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('keywords supports seed, competitor content-gap, and batch CSV modes', async () => {
