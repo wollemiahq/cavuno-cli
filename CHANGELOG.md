@@ -3,6 +3,12 @@
 This changelog records changes that affect installation, commands, API
 compatibility, or automation behavior.
 
+## 1.35.1 — 2026-12-19
+
+- Reduced overhead in webhook signature verification by deferring timestamp
+  checks until after header parsing; commands, installation, and automation
+  behavior are unchanged.
+
 ## 1.35.0 — 2026-12-15
 
 - `cavuno seo serp-brief` now waits for a background job. If you stop waiting,
