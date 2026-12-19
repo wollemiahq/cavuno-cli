@@ -104,7 +104,7 @@ export function verifyWebhook(
     timestamp,
     signature,
     toleranceSeconds = DEFAULT_TOLERANCE_SECONDS,
-    nowSeconds = Math.floor(Date.now() / 1000),
+    nowSeconds,
   } = options;
 
   if (!id || typeof id !== 'string') {
@@ -121,7 +121,8 @@ export function verifyWebhook(
   if (!Number.isFinite(ts)) {
     return { ok: false, reason: 'invalid_timestamp' };
   }
-  if (Math.abs(nowSeconds - ts) > toleranceSeconds) {
+  const now = nowSeconds ?? Math.floor(Date.now() / 1000);
+  if (Math.abs(now - ts) > toleranceSeconds) {
     return { ok: false, reason: 'timestamp_out_of_tolerance' };
   }
 
