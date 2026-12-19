@@ -1,4 +1,4 @@
-import { defineConfig } from 'tsup';
+import { defineConfig } from 'tsdown';
 
 export default defineConfig({
   entry: ['src/index.ts'],
@@ -6,11 +6,16 @@ export default defineConfig({
   target: 'node18',
   outDir: 'build',
   banner: { js: '#!/usr/bin/env node' },
-  bundle: true,
-  external: ['commander', 'openapi-fetch'],
+  deps: {
+    neverBundle: ['commander', 'openapi-fetch'],
+  },
+  dts: false,
   clean: true,
-  splitting: false,
+  fixedExtension: false,
   sourcemap: false,
   minify: false,
   platform: 'node',
+  outputOptions: {
+    codeSplitting: false,
+  },
 });

@@ -50,7 +50,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsup",
+    "build": "tsdown",
     "build:tsc": "tsc && chmod +x ./build/index.js",
     "build:watch": "tsc --watch",
     "clean": "git clean -xdf .turbo build node_modules",
@@ -66,7 +66,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
-    "tsup": "^8.4.0",
+    "tsdown": "^0.23.10",
     "tsx": "^4.23.15",
     "vitest": "^5.1.2",
     "typescript": "^5.9.3",
