@@ -195,30 +195,38 @@ export function promotePendingBase(directory: string): BuilderManifest {
 /** The exact tree the server accepted is the next pull's merge base. */
 export function recordSubmittedBase(
   directory: string,
-  files: Array<{ path: string; contentsBase64: string; executable: boolean }>,
+  files: Array<
+    | BuilderTreeFile
+    | { path: string; contentsBase64: string; executable: boolean }
+  >,
 ): void {
-  const head = builderGit(directory, [
+  const [head, baseCommit] = builderGit(directory, [
     'rev-parse',
-    '--verify',
     'HEAD^{commit}',
-  ]);
+    `${BASE_REF}^{commit}`,
+  ]).split(/\r?\n/);
   // Pull passes this commit as the merge base explicitly, so its parent only
   // keeps the base history linear; HEAD's tree holds files submit skips.
   const submitted = commitBuilderTree(
     directory,
     BASE_REF,
-    builderGit(directory, ['rev-parse', '--verify', `${BASE_REF}^{commit}`]),
+    baseCommit!,
     files.map((file) => ({
       path: file.path,
-      bytes: Buffer.from(file.contentsBase64, 'base64'),
+      bytes:
+        'bytes' in file
+          ? file.bytes
+          : Buffer.from(file.contentsBase64, 'base64'),
       executable: file.executable,
     })),
     'Cavuno Builder submission',
   );
   // Prefer the agent's own commit when it is exactly what was submitted.
-  if (
-    builderGit(directory, ['rev-parse', `${submitted}^{tree}`]) ===
-    builderGit(directory, ['rev-parse', 'HEAD^{tree}'])
-  )
-    builderGit(directory, ['update-ref', BASE_REF, head]);
+  const [submittedTree, headTree] = builderGit(directory, [
+    'rev-parse',
+    `${submitted}^{tree}`,
+    'HEAD^{tree}',
+  ]).split(/\r?\n/);
+  if (submittedTree === headTree)
+    builderGit(directory, ['update-ref', BASE_REF, head!]);
 }

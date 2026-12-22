@@ -52,7 +52,7 @@ export type VerifyWebhookResult = { ok: true } | { ok: false; reason: string };
 function toBuffer(payload: string | Buffer | Uint8Array): Buffer {
   if (typeof payload === 'string') return Buffer.from(payload, 'utf8');
   if (Buffer.isBuffer(payload)) return payload;
-  return Buffer.from(payload);
+  return Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
 }
 
 function decodeWhsec(secret: string): Buffer {
@@ -139,7 +139,7 @@ export function verifyWebhook(
   }
 
   const body = toBuffer(options.payload);
-  const content = `${id}.${ts}.${body.toString('utf8')}`;
+  const prefix = `${id}.${ts}.`;
 
   for (const secret of secrets) {
     let key: Buffer;
@@ -148,7 +148,10 @@ export function verifyWebhook(
     } catch {
       continue;
     }
-    const expected = createHmac('sha256', key).update(content).digest('base64');
+    const expected = createHmac('sha256', key)
+      .update(prefix)
+      .update(body)
+      .digest('base64');
     for (const sig of sigs) {
       if (safeEqual(expected, sig)) {
         return { ok: true };
