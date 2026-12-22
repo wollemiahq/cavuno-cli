@@ -3,11 +3,29 @@ import { createCliProgram } from './program.js';
 
 import { readFileSync } from 'node:fs';
 
-const packageJson = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-) as { version: string };
+declare const __CLI_VERSION__: string | undefined;
 
-const program = createCliProgram(packageJson.version);
+function resolveCliVersion(): string {
+  if (typeof __CLI_VERSION__ === 'string') return __CLI_VERSION__;
+  const packageJson = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  ) as { version: string };
+  return packageJson.version;
+}
+
+const cliVersion = resolveCliVersion();
+
+// Fast-path `cavuno -V` / `cavuno --version` without constructing the full
+// 43-group Commander command tree.
+if (
+  process.argv.length === 3 &&
+  (process.argv[2] === '-V' || process.argv[2] === '--version')
+) {
+  console.log(cliVersion);
+  process.exit(0);
+}
+
+const program = createCliProgram(cliVersion);
 
 async function main() {
   try {
