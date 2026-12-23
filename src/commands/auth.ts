@@ -120,12 +120,17 @@ export function registerAuthCommand(root: Command): void {
       .action(async function (this: Command) {
         const opts = this.optsWithGlobals<GlobalOpts>();
         const baseUrl = resolveBaseUrl(opts);
-        await withCredentialsLock(async () => {
-          const session = readSession(baseUrl);
-          if (!session) return;
-          await revoke(session);
+        const session = await withCredentialsLock(async () => {
+          const stored = readSession(baseUrl);
+          if (!stored) return null;
           deleteSession(baseUrl);
+          return stored;
         });
+        if (session) {
+          // Best-effort network revocation runs outside the credentials lock so
+          // concurrent CLI commands do not block on slow or unreachable auth.
+          await revoke(session);
+        }
         print({ signedIn: false, apiUrl: baseUrl }, opts.format ?? 'json');
       }),
     { examples: ['cavuno auth logout'] },
