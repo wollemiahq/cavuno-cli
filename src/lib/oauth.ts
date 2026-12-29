@@ -16,6 +16,8 @@ export const DEFAULT_CLIENT_ID =
 
 const CALLBACK_PATH = '/callback';
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+const OAUTH_HTTP_TIMEOUT_MS = 15_000;
+const OAUTH_REVOKE_TIMEOUT_MS = 5_000;
 /** Refresh an access token this close to expiry rather than risk a 401. */
 const REFRESH_MARGIN_MS = 60 * 1000;
 
@@ -44,7 +46,10 @@ export interface LoginOptions {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { accept: 'application/json' } });
+  const res = await fetch(url, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(OAUTH_HTTP_TIMEOUT_MS),
+  });
   if (!res.ok) {
     throw new CliError(`Could not read ${url} (HTTP ${res.status}).`, 11);
   }
@@ -96,6 +101,7 @@ async function resolveClientId(
   const res = await fetch(endpoints.registrationEndpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
+    signal: AbortSignal.timeout(OAUTH_HTTP_TIMEOUT_MS),
     body: JSON.stringify({
       client_name: 'Cavuno CLI',
       redirect_uris: [`http://127.0.0.1${CALLBACK_PATH}`],
@@ -120,6 +126,7 @@ async function postToken(
   const res = await fetch(tokenEndpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    signal: AbortSignal.timeout(OAUTH_HTTP_TIMEOUT_MS),
     body: new URLSearchParams(params).toString(),
   });
   const body = (await res
@@ -327,6 +334,7 @@ export async function revoke(session: StoredSession): Promise<void> {
   await fetch(session.revocationEndpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    signal: AbortSignal.timeout(OAUTH_REVOKE_TIMEOUT_MS),
     body: new URLSearchParams({
       token: session.refreshToken,
       token_type_hint: 'refresh_token',
