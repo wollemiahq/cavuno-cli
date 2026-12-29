@@ -1,6 +1,6 @@
 {
   "version": "1.35.1",
-  "generatedAt": "2026-12-14T23:10:35.692Z",
+  "generatedAt": "2026-12-29T01:01:10.608Z",
   "groups": [
     {
       "name": "auth",
@@ -7461,7 +7461,7 @@
         },
         {
           "name": "transfer-ownership",
-          "description": "Transfer the primary-owner role to another member. Only the current primary owner may do this — you will be demoted to admin and the transfer cannot be undone without the new owner transferring it back.",
+          "description": "Start a transfer of the primary-owner role to another member. Only the current primary owner may do this. You approve it in the dashboard with a code emailed to you, which expires after one hour; you then become an admin, and only the new owner can transfer it back.",
           "synopsis": "cavuno members transfer-ownership <newOwnerUserId> [options]",
           "arguments": [
             {
