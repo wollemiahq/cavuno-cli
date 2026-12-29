@@ -432,7 +432,7 @@ Check out a board's Builder source, edit it locally, and submit it back. Builder
 | `cavuno members remove <userId>` | Remove a member (owner can't be removed) |
 | `cavuno members suspend <userId>` | Suspend a member (reversible, no prompt) |
 | `cavuno members unsuspend <userId>` | Reinstate a suspended member (no prompt) |
-| `cavuno members transfer-ownership <newOwnerUserId>` | Hand the primary-owner role to another member |
+| `cavuno members transfer-ownership <newOwnerUserId>` | Email the primary owner a code to approve handing their role to another member |
 
 ### Invitations
 
