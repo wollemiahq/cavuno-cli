@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerFeedbackCommand } from '../commands/feedback.js';
 import { CliError } from '../lib/auth.js';
+import { saveSession } from '../lib/credentials.js';
 import { FEEDBACK_HINT, fromApiError } from '../lib/error.js';
+import { createCliProgram } from '../program.js';
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const VALID_KEY =
   'cavuno_live_abcdefghijklmnop_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -128,6 +134,39 @@ describe('feedback CLI command', () => {
     expect((error as CliError).exitCode).toBe(2);
     expect((error as CliError).message).toContain('- goal: must not be empty');
     expect((error as CliError).message).toContain('Continue with your task.');
+  });
+
+  it('skips OAuth session refresh in createCliProgram preAction hook even with an expired stored session', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'cavuno-feedback-auth-'));
+    const prevConfig = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = configDir;
+    try {
+      saveSession('http://localhost:3000/api/v1', {
+        clientId: 'cli',
+        tokenEndpoint: 'https://unreachable.invalid/oauth/token',
+        resource: 'http://localhost:3000/api/v1',
+        accessToken: 'expired-token',
+        refreshToken: 'expired-refresh',
+        expiresAt: 1,
+      });
+
+      const fullProgram = createCliProgram('9.9.9');
+      await fullProgram.parseAsync(
+        ['node', 'cavuno', 'feedback', ...required],
+        {
+          from: 'node',
+        },
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+        'http://localhost:3000/api/v1/feedback',
+      );
+    } finally {
+      if (prevConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = prevConfig;
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 });
 
