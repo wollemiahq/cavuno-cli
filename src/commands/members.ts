@@ -207,7 +207,7 @@ export function registerMembersCommand(root: Command): void {
         members
           .command('transfer-ownership')
           .description(
-            'Transfer the primary-owner role to another member. Only the current primary owner may do this — you will be demoted to admin and the transfer cannot be undone without the new owner transferring it back.',
+            'Start a transfer of the primary-owner role to another member. Only the current primary owner may do this. You approve it in the dashboard with a code emailed to you, which expires after one hour; you then become an admin, and only the new owner can transfer it back.',
           )
           .argument(
             '<newOwnerUserId>',
@@ -217,7 +217,7 @@ export function registerMembersCommand(root: Command): void {
     ).action(async function (this: Command, newOwnerUserId: string) {
       const opts = this.opts<IdempotencyOptions & ConfirmOptions>();
       await confirmOrAbort({
-        message: `Transfer primary ownership to ${newOwnerUserId}? You will be demoted to admin and cannot undo this yourself.`,
+        message: `Email yourself a code to transfer primary ownership to ${newOwnerUserId}? Once you approve it, you become an admin and cannot undo this yourself.`,
         yes: opts.yes,
       });
       const r = unwrap(
