@@ -1026,7 +1026,7 @@ export interface paths {
         put?: never;
         /**
          * Generate an AI blog image
-         * @description Generates an AI cover or inline image for a blog post (`1280×720` 16:9 landscape or `720×720` 1:1 square), optimizes it to WebP, stores it in permanent asset storage, and charges the account’s unified AI credits by reported OpenAI token usage (~0.5 credits for landscape, ~0.3 credits for square; refunded automatically if generation fails). Set `postId` + `attachAsCover: true` to attach the generated cover and alt text to an existing post atomically, or pass `mediaId` as `coverMediaId` on `POST /v1/blog/posts` / embed `url` inline in `html`.
+         * @description Generates an AI cover or inline image for a blog post (`1280×720` 16:9 landscape or `720×720` 1:1 square), optimizes it to WebP, stores it in permanent asset storage, and charges the account’s AI credits (~0.5 credits for landscape, ~0.3 credits for square; refunded automatically if generation fails). Set `postId` + `attachAsCover: true` to attach the generated cover and alt text to an existing post atomically, or pass `mediaId` as `coverMediaId` on `POST /v1/blog/posts` / embed `url` inline in `html`.
          */
         post: operations["generateBlogImage"];
         delete?: never;
@@ -17472,7 +17472,7 @@ export interface components {
                  * @enum {string}
                  */
                 kind: "member" | "companion" | "agent";
-                /** @description Who it is assigned to, as Home shows it, such as "Abi" or "Claude via Abi". */
+                /** @description Who it is assigned to, as Home shows it, such as "Sam" or "Claude via Sam". */
                 name: string;
                 /** @description The member, or the member the agent acts for; see `GET /v1/members`. Null for Companion. */
                 userId: string | null;
@@ -17502,7 +17502,7 @@ export interface components {
              * @enum {string}
              */
             addedBy: "cavuno" | "member" | "companion" | "agent";
-            /** @description Who added the to-do, as Home shows it: "Cavuno", a member's name, "Companion (approved by Abi)" or "Claude via Abi". */
+            /** @description Who added the to-do, as Home shows it: "Cavuno", a member's name, "Companion (approved by Sam)" or "Claude via Sam". */
             addedByName: string;
             /**
              * @description Who completed an own to-do, with the same values as `addedBy` (`cavuno` when its `doneWhen` was reached); null while open and for setup and starter to-dos.
@@ -17537,7 +17537,7 @@ export interface components {
              * @enum {string}
              */
             by: "cavuno" | "member" | "companion" | "agent";
-            /** @description Who wrote it, as Home shows it, such as "Claude via Abi". */
+            /** @description Who wrote it, as Home shows it, such as "Claude via Sam". */
             byName: string;
             /**
              * @description A `comment`, or a `status_change` or `assignment` the to-do’s activity logs (with an empty `body`). More kinds may be added.
@@ -17549,7 +17549,7 @@ export interface components {
              * @enum {string|null}
              */
             status: "open" | "in_progress" | "needs_review" | "done" | "canceled" | null;
-            /** @description Who it was assigned to, for an `assignment`, such as "Abi"; null when it was unassigned, and for other kinds. */
+            /** @description Who it was assigned to, for an `assignment`, such as "Sam"; null when it was unassigned, and for other kinds. */
             assigneeName: string | null;
             /** @description When it was posted, as an ISO 8601 datetime. */
             createdAt: string;
