@@ -19,7 +19,7 @@ import {
   writeFileSync,
   constants,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const MAX_FILES = 10_000;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -212,17 +212,59 @@ function listBuilderSourcePaths(root: string): string[] {
   return [...new Set(listing.split('\0').filter(Boolean))];
 }
 
-export function packageBuilderSource(directory: string): {
-  format: 'cavuno-builder-source-v1';
-  files: SourceFile[];
-} {
+type PackagedSourceFile = SourceFile & {
+  bytes: Buffer;
+};
+
+/**
+ * Stream-hash `JSON.stringify({ boardId, draftId, body })` into SHA-256 without
+ * allocating a second escaped copy of a multi-megabyte `body` string.
+ * Produces the bit-for-bit identical digest as `JSON.stringify(...)`.
+ */
+function hashSubmissionIdempotencyKey(
+  boardId: string,
+  draftId: string,
+  body: string,
+): string {
+  const hash = createHash('sha256');
+  hash.update(
+    `{"boardId":${JSON.stringify(boardId)},"draftId":${JSON.stringify(draftId)},"body":"`,
+  );
+  const CHUNK_CHARS = 64 * 1024;
+  let offset = 0;
+  while (offset < body.length) {
+    let end = Math.min(offset + CHUNK_CHARS, body.length);
+    // Do not split a UTF-16 surrogate pair across chunk boundaries, because
+    // JSON.stringify escapes lone surrogates differently from valid pairs.
+    if (end < body.length) {
+      const code = body.charCodeAt(end - 1);
+      const next = body.charCodeAt(end);
+      if (
+        code >= 0xd800 &&
+        code <= 0xdbff &&
+        next >= 0xdc00 &&
+        next <= 0xdfff
+      ) {
+        end += 1;
+      }
+    }
+    const escaped = JSON.stringify(body.slice(offset, end));
+    hash.update(escaped.slice(1, -1));
+    offset = end;
+  }
+  hash.update('"}');
+  return hash.digest('hex');
+}
+
+function collectPackagedBuilderFiles(directory: string): PackagedSourceFile[] {
   const root = resolve(directory);
   const rootStat = lstatSync(root, { throwIfNoEntry: false });
   if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) {
     throw new CliError('Builder source directory must be a real directory.', 2);
   }
   const realRoot = realpathSync(root);
-  const files: SourceFile[] = [];
+  const realDirCache = new Map<string, string>([[root, realRoot]]);
+  const files: PackagedSourceFile[] = [];
   let totalBytes = 0;
   for (const path of listBuilderSourcePaths(root)) {
     const segments = path.split('/');
@@ -245,12 +287,19 @@ export function packageBuilderSource(directory: string): {
     const fullPath = join(root, path);
     const stat = lstatSync(fullPath, { throwIfNoEntry: false });
     if (!stat) continue;
-    // realpath also catches a symlinked parent directory, which Git still
-    // lists tracked files under when the link's own name is ignored.
+    // realpath on the parent directory (memoized per directory) catches a
+    // symlinked parent, which Git still lists tracked files under when the
+    // link's own name is ignored.
+    const parentDir = dirname(fullPath);
+    let realParent = realDirCache.get(parentDir);
+    if (realParent === undefined) {
+      realParent = realpathSync(parentDir);
+      realDirCache.set(parentDir, realParent);
+    }
     if (
       stat.isSymbolicLink() ||
       !stat.isFile() ||
-      realpathSync(fullPath) !== join(realRoot, path)
+      join(realParent, segments.at(-1)!) !== join(realRoot, path)
     ) {
       throw new CliError(
         `Builder source contains a symbolic link, submodule or special file: ${path}`,
@@ -273,35 +322,59 @@ export function packageBuilderSource(directory: string): {
     files.push({
       path,
       contentsBase64: contents.toString('base64'),
+      bytes: contents,
       executable: (stat.mode & 0o111) !== 0,
     });
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return files;
+}
+
+export function packageBuilderSource(directory: string): {
+  format: 'cavuno-builder-source-v1';
+  files: SourceFile[];
+} {
+  const files = collectPackagedBuilderFiles(directory).map(
+    ({ path, contentsBase64, executable }) => ({
+      path,
+      contentsBase64,
+      executable,
+    }),
+  );
   return { format: 'cavuno-builder-source-v1', files };
 }
 
 export function buildBuilderSubmission(directory: string): {
   manifest: BuilderManifest;
   files: SourceFile[];
+  rawFiles: Array<{ path: string; bytes: Buffer; executable: boolean }>;
   body: string;
   idempotencyKey: string;
 } {
   const manifest = readBuilderManifest(directory);
-  const source = packageBuilderSource(directory);
+  const packaged = collectPackagedBuilderFiles(directory);
+  const files: SourceFile[] = packaged.map(
+    ({ path, contentsBase64, executable }) => ({
+      path,
+      contentsBase64,
+      executable,
+    }),
+  );
+  const rawFiles = packaged.map(({ path, bytes, executable }) => ({
+    path,
+    bytes,
+    executable,
+  }));
   const body = JSON.stringify({
     baseVersionId: manifest.baseVersionId,
-    source,
+    source: { format: 'cavuno-builder-source-v1' as const, files },
   });
   if (Buffer.byteLength(body) > MAX_RAW_BYTES)
     throw new CliError('Builder source upload exceeds 192 MiB.', 2);
-  const idempotencyKey = createHash('sha256')
-    .update(
-      JSON.stringify({
-        boardId: manifest.boardId,
-        draftId: manifest.draftId,
-        body,
-      }),
-    )
-    .digest('hex');
-  return { manifest, files: source.files, body, idempotencyKey };
+  const idempotencyKey = hashSubmissionIdempotencyKey(
+    manifest.boardId,
+    manifest.draftId,
+    body,
+  );
+  return { manifest, files, rawFiles, body, idempotencyKey };
 }
