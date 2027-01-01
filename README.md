@@ -87,7 +87,7 @@ cavuno feedback     # Report a problem with Cavuno (works without a key)
 | `cavuno jobs pause <id>` | Pause a published job |
 | `cavuno jobs expire <id>` | Expire a published job immediately |
 | `cavuno jobs duplicate <id>` | Create a draft copy |
-| `cavuno jobs delete <id>` | Hard-delete a job; rejects a `pending_approval` job |
+| `cavuno jobs delete <id>` | Hard-delete a job. Deleting a `pending_approval` job declines it |
 | `cavuno jobs batch [--file ops.json]` | Run a batch of job operations (JSON file or stdin) |
 
 ### Usage
@@ -432,7 +432,7 @@ Check out a board's Builder source, edit it locally, and submit it back. Builder
 | `cavuno members remove <userId>` | Remove a member (owner can't be removed) |
 | `cavuno members suspend <userId>` | Suspend a member (reversible, no prompt) |
 | `cavuno members unsuspend <userId>` | Reinstate a suspended member (no prompt) |
-| `cavuno members transfer-ownership <newOwnerUserId>` | Hand the primary-owner role to another member |
+| `cavuno members transfer-ownership <newOwnerUserId>` | Email the primary owner a code to approve handing their role to another member |
 
 ### Invitations
 
@@ -503,7 +503,7 @@ Scripts can branch on the exit code without parsing stderr.
 | 2 | Validation error (400, missing required flag) |
 | 3 | Authorization failure (403) |
 | 4 | Resource not found (404) |
-| 5 | Plan / quota (429 quota_exceeded, 403 plan_cannot_publish) |
+| 5 | Active job limit reached (409 jobs_quota_exceeded) |
 | 6 | Rate limited (429); `Retry-After` printed |
 | 7 | State conflict (409 already_published, etc.) |
 | 10 | Unknown server error (500) |

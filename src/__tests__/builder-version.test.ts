@@ -62,10 +62,11 @@ describe('builder version CLI', () => {
       await run(action);
       expect(globalThis.fetch).toHaveBeenCalledWith(
         `https://example.test/api/v1/builder/boards/board_1/drafts/draft_1/versions/version_2/${action}`,
-        {
+        expect.objectContaining({
           method: action === 'publish' ? 'POST' : 'GET',
           headers: { Authorization: `Bearer ${KEY}` },
-        },
+          signal: expect.any(AbortSignal),
+        }),
       );
     },
   );
