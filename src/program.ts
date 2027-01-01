@@ -105,8 +105,15 @@ export function createCliProgram(version: string) {
       'json',
     )
     .hook('preAction', async (_root, action) => {
-      // `auth` manages the session itself; every other command needs a live token.
-      if (action.parent?.name() === 'auth') return;
+      // `auth` manages the session itself and `feedback` (default subcommand
+      // `send`) works without credentials; every other command needs a live token.
+      if (
+        action.parent?.name() === 'auth' ||
+        action.parent?.name() === 'feedback' ||
+        action.name() === 'feedback'
+      ) {
+        return;
+      }
       await refreshStoredSession(action.optsWithGlobals<{ apiUrl?: string }>());
     });
 

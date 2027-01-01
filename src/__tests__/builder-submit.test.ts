@@ -1,9 +1,25 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// What this file checks, by id: builder-submit.behaviours.md
+import { Command } from 'commander';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 import { builderGit } from '../commands/builder-git.js';
-import { createCliProgram } from '../program.js';
+import { isSafeBuilderConfig } from '../commands/builder-source-policy.js';
+import { packageBuilderSource } from '../commands/builder-submit.js';
+import { registerBuilderCommand } from '../commands/builder.js';
+import { CliError } from '../lib/auth.js';
 
+import { createHash } from 'node:crypto';
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,191 +28,236 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import type { MockInstance } from 'vitest';
 
 const KEY = `cavuno_live_${'a'.repeat(16)}_${'s'.repeat(32)}`;
+const API = 'https://example.test/api/v1';
+const STAGED = `${API}/builder/boards/board_1/drafts/draft_1/submissions/staged`;
+const MANIFEST = JSON.stringify({
+  boardId: 'board_1',
+  draftId: 'draft_1',
+  baseVersionId: 'version_1',
+});
+const ACCEPTED = {
+  kind: 'accepted',
+  versionId: 'version_2',
+  candidateQueued: true,
+};
 
-describe('builder submit CLI', () => {
-  let directory: string;
-  let previousKey: string | undefined;
+type Call = { url: string; init: RequestInit };
+let calls: Call[] = [];
 
-  beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), 'cavuno-cli-submit-'));
-    builderGit(directory, ['init', '--quiet']);
-    writeFileSync(
-      join(directory, '.git', 'cavuno-builder.json'),
-      JSON.stringify({
-        boardId: 'board_1',
-        draftId: 'draft_1',
-        baseVersionId: 'version_1',
-      }),
-    );
-    writeFileSync(join(directory, 'package.json'), '{"name":"site"}\n');
-    writeFileSync(join(directory, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
-    previousKey = process.env.CAVUNO_API_KEY;
-    process.env.CAVUNO_API_KEY = KEY;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      const path = String(url);
-      if (path.endsWith('/staged'))
-        return Response.json(
-          { operationId: 'operation_1', status: 'created' },
-          { status: 201 },
-        );
-      if (path.endsWith('/payload'))
-        return Response.json({
-          operationId: 'operation_1',
-          status: 'uploaded',
-        });
-      return Response.json({
-        kind: 'accepted',
-        versionId: 'version_2',
-        candidateQueued: true,
-      });
+function json(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  });
+}
+
+function serve(
+  answer: (url: string, index: number) => Response | Promise<Response>,
+): void {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    calls.push({ url, init: init ?? {} });
+    return answer(url, calls.length - 1);
+  });
+}
+
+/** The default fake fetch, with optional overrides for the complete call. */
+function serveDefault(
+  complete: () => Response = () => json(200, ACCEPTED),
+  operationId = 'operation_1',
+): void {
+  serve((url) =>
+    url.endsWith('/staged')
+      ? json(201, { operationId, status: 'created' })
+      : url.endsWith('/payload')
+        ? json(200, { operationId, status: 'uploaded' })
+        : complete(),
+  );
+}
+
+async function submit(directory: string): Promise<void> {
+  const program = new Command()
+    .name('cavuno')
+    .exitOverride()
+    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
+    .option('--api-url <url>')
+    .option('--format <format>', 'Output format', 'json');
+  registerBuilderCommand(program);
+  await program.parseAsync(
+    ['--api-url', API, 'builder', 'submit', '--directory', directory],
+    { from: 'user' },
+  );
+}
+
+const bodyOf = (call: Call | undefined): Record<string, unknown> =>
+  JSON.parse(String(call?.init.body));
+const payloadPaths = (call: Call | undefined): string[] =>
+  (bodyOf(call).source as { files: Array<{ path: string }> }).files.map(
+    (file) => file.path,
+  );
+const manifestOf = (dir: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(dir, '.git', 'cavuno-builder.json'), 'utf8'));
+function write(dir: string, path: string, contents: string): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), contents);
+}
+const errorOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+
+let root: string;
+let baseD: string;
+let n = 0;
+/** A copy of fixture D, at its own temp path. */
+function D(): string {
+  const dir = join(root, `d${++n}`, 'D');
+  cpSync(baseD, dir, { recursive: true });
+  return dir;
+}
+let log: MockInstance<typeof console.log>;
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'cavuno-submit-test-'));
+  baseD = join(root, 'base', 'D');
+  mkdirSync(baseD, { recursive: true });
+  builderGit(baseD, ['init', '--quiet']);
+  writeFileSync(join(baseD, '.git', 'cavuno-builder.json'), MANIFEST);
+  writeFileSync(join(baseD, 'package.json'), '{"name":"site"}\n');
+  writeFileSync(join(baseD, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+});
+
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+beforeEach(() => {
+  calls = [];
+  vi.stubEnv('CAVUNO_API_KEY', KEY);
+  vi.stubEnv('CAVUNO_CONFIG_DIR', join(root, 'config-never-created'));
+  vi.stubEnv('CAVUNO_API_URL', undefined);
+  vi.stubEnv('CAVUNO_BUILDER_KEY', undefined);
+  log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  // Fixture D has no commit, so submit warns that it cannot record the base.
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe('builder submit', () => {
+  it('stages, uploads and completes a submission, then reuses nothing on the next one', async () => {
+    const dir = D();
+    write(dir, 'src/new.ts', 'export const edited = true;\n');
+    write(dir, '.env.local', 'SECRET=private');
+    write(dir, '.pnpmfile.mjs', 'export const hooks = {};');
+    write(dir, 'node_modules/ignored.js', 'ignored');
+    serveDefault();
+    await submit(dir);
+
+    // CLI-SUBMIT-01
+    expect(calls.map((c) => [c.init.method, c.url])).toStrictEqual([
+      ['POST', STAGED],
+      ['PUT', `${STAGED}/operation_1/payload`],
+      ['POST', `${STAGED}/operation_1/complete`],
+    ]);
+    expect(calls[0]!.init.headers).toMatchObject({
+      Authorization: `Bearer ${KEY}`,
+      'Content-Type': 'application/json',
     });
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    rmSync(directory, { recursive: true, force: true });
-    if (previousKey === undefined) delete process.env.CAVUNO_API_KEY;
-    else process.env.CAVUNO_API_KEY = previousKey;
-  });
-
-  async function run() {
-    await createCliProgram('test')
-      .exitOverride()
-      .parseAsync(
-        [
-          'node',
-          'cavuno',
-          '--api-url',
-          'https://example.test/api/v1',
-          'builder',
-          'submit',
-          '--directory',
-          directory,
-        ],
-        { from: 'node' },
-      );
-  }
-
-  it('submits edited and untracked source and advances the local base after acceptance', async () => {
-    mkdirSync(join(directory, 'src'));
-    writeFileSync(
-      join(directory, 'src', 'new.ts'),
-      'export const edited = true;\n',
+    const created = bodyOf(calls[0]);
+    expect(created).toMatchObject({
+      baseVersionId: 'version_1',
+      idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
+      payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    const payloadText = String(calls[1]!.init.body);
+    expect(created.payloadDigest).toBe(
+      createHash('sha256').update(payloadText).digest('hex'),
     );
-    writeFileSync(join(directory, '.env.local'), 'SECRET=private');
-    writeFileSync(join(directory, '.pnpmfile.mjs'), 'export const hooks = {};');
-    mkdirSync(join(directory, 'node_modules'));
-    writeFileSync(join(directory, 'node_modules', 'ignored.js'), 'ignored');
-    await run();
-    vi.mocked(globalThis.fetch)
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { operationId: 'operation_2', status: 'created' },
-          { status: 201 },
-        ),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ operationId: 'operation_2', status: 'uploaded' }),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ kind: 'no_changes' }),
-      );
-    await run();
-    const calls = vi.mocked(globalThis.fetch).mock.calls;
-    expect(calls).toHaveLength(6);
-    expect(calls[0]?.[0]).toBe(
-      'https://example.test/api/v1/builder/boards/board_1/drafts/draft_1/submissions/staged',
-    );
-    const request = calls[0]![1]!;
-    expect(request.method).toBe('POST');
-    expect(request.headers).toEqual(
-      expect.objectContaining({
-        Authorization: `Bearer ${KEY}`,
-        'Content-Type': 'application/json',
-      }),
-    );
-    const firstCreate = JSON.parse(request.body as string) as {
-      idempotencyKey: string;
-      baseVersionId: string;
-      payloadDigest: string;
-    };
-    const secondCreate = JSON.parse(calls[3]![1]!.body as string) as {
-      idempotencyKey: string;
-      baseVersionId: string;
-    };
-    expect(secondCreate.idempotencyKey).not.toBe(firstCreate.idempotencyKey);
-    const body = JSON.parse(calls[1]![1]!.body as string) as {
+    const payload = bodyOf(calls[1]) as {
       baseVersionId: string;
       source: {
         format: string;
-        files: Array<{
-          path: string;
-          contentsBase64: string;
-          executable: boolean;
-        }>;
+        files: Array<{ path: string; contentsBase64: string }>;
       };
     };
-    expect(body.baseVersionId).toBe('version_1');
-    expect(secondCreate).toMatchObject({
-      baseVersionId: 'version_2',
-    });
-    expect(firstCreate.payloadDigest).toMatch(/^[0-9a-f]{64}$/);
-    expect(calls[2]?.[0]).toBe(
-      'https://example.test/api/v1/builder/boards/board_1/drafts/draft_1/submissions/staged/operation_1/complete',
-    );
-    expect(
-      JSON.parse(
-        readFileSync(join(directory, '.git', 'cavuno-builder.json'), 'utf8'),
-      ),
-    ).toMatchObject({
-      baseVersionId: 'version_2',
-    });
-    expect(body.source.format).toBe('cavuno-builder-source-v1');
-    expect(body.source.files.map((file) => file.path)).toEqual([
+    expect(payload.baseVersionId).toBe('version_1');
+    expect(payload.source.format).toBe('cavuno-builder-source-v1');
+    expect(payloadPaths(calls[1])).toStrictEqual([
       'package.json',
       'pnpm-lock.yaml',
       'src/new.ts',
     ]);
     expect(
-      Buffer.from(body.source.files[2]!.contentsBase64, 'base64').toString(),
+      Buffer.from(payload.source.files[2]!.contentsBase64, 'base64').toString(),
     ).toBe('export const edited = true;\n');
-    expect(console.log).toHaveBeenCalledWith(
-      JSON.stringify(
-        { kind: 'accepted', versionId: 'version_2', candidateQueued: true },
-        null,
-        2,
-      ),
+    expect(log).toHaveBeenCalledWith(JSON.stringify(ACCEPTED, null, 2));
+    expect(manifestOf(dir).baseVersionId).toBe('version_2');
+
+    write(dir, 'new-file.ts', 'export {};\n');
+    serveDefault(() => json(200, { kind: 'no_changes' }), 'operation_2');
+    await submit(dir);
+    // CLI-SUBMIT-02
+    expect(calls).toHaveLength(6);
+    const second = bodyOf(calls[3]);
+    expect(calls[3]!.url).toBe(STAGED);
+    expect(second.baseVersionId).toBe('version_2');
+    expect(second.idempotencyKey).not.toBe(created.idempotencyKey);
+    expect(log).toHaveBeenLastCalledWith(
+      JSON.stringify({ kind: 'no_changes' }, null, 2),
     );
   });
 
-  it('refuses symlinks before sending any source', async () => {
-    symlinkSync(
-      join(directory, 'package.json'),
-      join(directory, 'linked.json'),
-    );
-    await expect(run()).rejects.toThrow(/symbolic link/i);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+  it('retries with the same idempotency key after a lost connection', async () => {
+    const dir = D();
+    serve(() => Promise.reject(new Error('connection lost')));
+    // CLI-SUBMIT-03
+    await expect(submit(dir)).rejects.toThrow(/^connection lost$/);
+    const firstKey = bodyOf(calls[0]).idempotencyKey;
+    serveDefault();
+    await submit(dir);
+    expect(calls[1]!.url).toBe(STAGED);
+    expect(bodyOf(calls[1]).idempotencyKey).toBe(firstKey);
   });
 
-  it('submits source nested under build-named directories but omits root build output', async () => {
-    mkdirSync(join(directory, 'src', 'build'), { recursive: true });
-    mkdirSync(join(directory, 'public', 'dist'), { recursive: true });
-    mkdirSync(join(directory, 'dist'));
-    writeFileSync(join(directory, 'src', 'build', 'page.ts'), 'export {}\n');
-    writeFileSync(join(directory, 'public', 'dist', 'logo.svg'), '<svg/>\n');
-    writeFileSync(join(directory, 'dist', 'generated.js'), 'generated\n');
+  it('refuses symbolic links without fetching', async () => {
+    const dir = D();
+    symlinkSync(join(dir, 'package.json'), join(dir, 'linked.json'));
+    serveDefault();
+    // CLI-SUBMIT-04
+    await expect(submit(dir)).rejects.toMatchObject({
+      message:
+        'Builder source contains a symbolic link, submodule or special file: linked.json',
+      exitCode: 2,
+    });
+    expect(calls).toHaveLength(0);
+  });
 
-    await run();
-
-    const body = JSON.parse(
-      vi.mocked(globalThis.fetch).mock.calls[1]![1]!.body as string,
-    ) as { source: { files: Array<{ path: string }> } };
-    expect(body.source.files.map((file) => file.path)).toEqual([
+  it('leaves out generated output at the root only', async () => {
+    const dir = D();
+    write(dir, 'src/build/page.ts', 'export {}\n');
+    write(dir, 'public/dist/logo.svg', '<svg/>\n');
+    write(dir, 'dist/generated.js', 'generated\n');
+    serveDefault();
+    await submit(dir);
+    // CLI-SUBMIT-05
+    expect(payloadPaths(calls[1])).toStrictEqual([
       'package.json',
       'pnpm-lock.yaml',
       'public/dist/logo.svg',
@@ -204,233 +265,166 @@ describe('builder submit CLI', () => {
     ]);
   });
 
-  it('requires a valid checkout manifest and CAVUNO_API_KEY', async () => {
-    rmSync(join(directory, '.git', 'cavuno-builder.json'));
-    await expect(run()).rejects.toThrow(/manifest/i);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-    writeFileSync(
-      join(directory, '.git', 'cavuno-builder.json'),
-      JSON.stringify({
-        boardId: 'board_1',
-        draftId: 'draft_1',
-        baseVersionId: 'version_1',
-      }),
-    );
-    delete process.env.CAVUNO_API_KEY;
-    await expect(run()).rejects.toThrow(/CAVUNO_API_KEY/);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
-
-  it('polls /complete through a gateway timeout and a 202 until accepted', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
-    vi.mocked(globalThis.fetch)
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { operationId: 'operation_1', status: 'created' },
-          { status: 201 },
-        ),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ operationId: 'operation_1', status: 'uploaded' }),
-      )
-      .mockImplementationOnce(
-        async () => new Response('Gateway Timeout', { status: 504 }),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { kind: 'in_progress' },
-          { status: 202, headers: { 'Retry-After': '5' } },
-        ),
-      );
-    const done = run();
-    await vi.runAllTimersAsync();
-    await done;
-    vi.useRealTimers();
-    const calls = vi.mocked(globalThis.fetch).mock.calls;
-    expect(calls).toHaveLength(5);
-    for (const call of calls.slice(2)) {
-      expect(call[0]).toMatch(/\/operation_1\/complete$/);
-      expect(call[1]!.headers).toMatchObject({ Prefer: 'respond-async' });
-    }
-    expect(
-      JSON.parse(
-        readFileSync(join(directory, '.git', 'cavuno-builder.json'), 'utf8'),
-      ),
-    ).toMatchObject({ baseVersionId: 'version_2' });
-  });
-
-  it('stops polling /complete after the deadline and says to submit again', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
-    vi.mocked(globalThis.fetch).mockImplementation(async (url) =>
-      String(url).endsWith('/staged')
-        ? Response.json(
-            { operationId: 'operation_1', status: 'uploaded' },
-            { status: 201 },
-          )
-        : Response.json(
-            { kind: 'in_progress' },
-            { status: 202, headers: { 'Retry-After': '30' } },
-          ),
-    );
-    const done = run();
-    const assertion = expect(done).rejects.toMatchObject({
-      message: expect.stringMatching(
-        /did not finish within 10 minutes; run `npx cavuno@latest builder submit` again/,
-      ),
-      exitCode: 11,
+  it('needs the checkout manifest and credentials before fetching', async () => {
+    const dir = D();
+    serveDefault();
+    rmSync(join(dir, '.git', 'cavuno-builder.json'));
+    // CLI-SUBMIT-06
+    await expect(submit(dir)).rejects.toMatchObject({
+      message: 'Builder checkout manifest is missing or invalid.',
+      exitCode: 2,
     });
-    await vi.runAllTimersAsync();
-    await assertion;
-    vi.useRealTimers();
-    expect(
-      JSON.parse(
-        readFileSync(join(directory, '.git', 'cavuno-builder.json'), 'utf8'),
-      ),
-    ).toMatchObject({ baseVersionId: 'version_1' });
+    writeFileSync(join(dir, '.git', 'cavuno-builder.json'), MANIFEST);
+    vi.stubEnv('CAVUNO_API_KEY', undefined);
+    const error = await errorOf(submit(dir));
+    // CLI-SUBMIT-06
+    expect(error).toBeInstanceOf(CliError);
+    expect(error).toMatchObject({ exitCode: 1 });
+    expect((error as CliError).message).toContain('CAVUNO_API_KEY');
+    expect(calls).toHaveLength(0);
   });
 
-  it('ends on a 409 in_progress from the ledger instead of resubmitting', async () => {
-    vi.mocked(globalThis.fetch)
-      .mockImplementationOnce(async () =>
-        Response.json({ operationId: 'operation_1', status: 'uploaded' }),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ kind: 'in_progress' }, { status: 409 }),
+  describe('polling /complete', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    });
+
+    /** Fire each poll sleep as soon as submit is waiting on it. */
+    async function drive(run: Promise<unknown>): Promise<void> {
+      let settled = false;
+      run.then(
+        () => (settled = true),
+        () => (settled = true),
       );
-    await expect(run()).rejects.toThrow(/Builder submit in_progress/);
-    expect(vi.mocked(globalThis.fetch).mock.calls).toHaveLength(2);
-  });
+      for (let i = 0; i < 500 && !settled; i++) {
+        await new Promise<void>((done) => setImmediate(done));
+        if (!settled && vi.getTimerCount() > 0) vi.advanceTimersToNextTimer();
+      }
+    }
 
-  it('reports a stale base with the current version', async () => {
-    vi.mocked(globalThis.fetch)
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { operationId: 'operation_1', status: 'created' },
-          { status: 201 },
-        ),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ operationId: 'operation_1', status: 'uploaded' }),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { kind: 'stale_base', currentVersionId: 'version_2' },
-          { status: 409 },
-        ),
+    it('keeps polling through gateway errors and 202s', async () => {
+      const dir = D();
+      const answers = [
+        () => json(201, { operationId: 'operation_1', status: 'created' }),
+        () => json(200, { operationId: 'operation_1', status: 'uploaded' }),
+        () => new Response('Gateway Timeout', { status: 504 }),
+        () => json(202, { kind: 'in_progress' }, { 'Retry-After': '5' }),
+      ];
+      serve((_url, index) => (answers[index] ?? (() => json(200, ACCEPTED)))());
+      const started = Date.now();
+      const run = submit(dir);
+      await drive(run);
+      await run;
+      // CLI-SUBMIT-07
+      expect(calls).toHaveLength(5);
+      for (const call of calls.slice(2)) {
+        expect(call.url).toBe(`${STAGED}/operation_1/complete`);
+        expect(call.init.headers).toMatchObject({ Prefer: 'respond-async' });
+      }
+      expect(Date.now() - started).toBe(10_000);
+      expect(manifestOf(dir).baseVersionId).toBe('version_2');
+    });
+
+    it('gives up after 10 minutes', async () => {
+      const dir = D();
+      serve((url) =>
+        url.endsWith('/staged')
+          ? json(201, { operationId: 'operation_1', status: 'uploaded' })
+          : json(202, { kind: 'in_progress' }, { 'Retry-After': '30' }),
       );
-    await expect(run()).rejects.toThrow(/stale_base: version_2/);
+      const run = submit(dir);
+      await drive(run);
+      // CLI-SUBMIT-08
+      await expect(run).rejects.toMatchObject({
+        message:
+          'Builder submit did not finish within 10 minutes; run `npx cavuno@latest builder submit` again to get the stored result.',
+        exitCode: 11,
+      });
+      expect(calls.some((call) => call.url.endsWith('/payload'))).toBe(false);
+      expect(manifestOf(dir).baseVersionId).toBe('version_1');
+    });
   });
 
-  it('prints the daily build limit and its reset time', async () => {
-    const message =
+  it('reports a conflicting in-progress submission without resubmitting', async () => {
+    const dir = D();
+    serve((url) =>
+      url.endsWith('/staged')
+        ? json(200, { operationId: 'operation_1', status: 'uploaded' })
+        : json(409, { kind: 'in_progress' }),
+    );
+    // CLI-SUBMIT-09
+    await expect(submit(dir)).rejects.toMatchObject({
+      message: 'Builder submit in_progress',
+      exitCode: 7,
+    });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('tells the agent to pull on stale_base', async () => {
+    const dir = D();
+    serveDefault(() =>
+      json(409, { kind: 'stale_base', currentVersionId: 'version_2' }),
+    );
+    // CLI-SUBMIT-10
+    await expect(submit(dir)).rejects.toMatchObject({
+      message:
+        'Builder submit stale_base: version_2. Run `npx cavuno@latest builder pull`, resolve any conflicts and commit, then submit again.',
+      exitCode: 7,
+    });
+    serve((url) =>
+      url.endsWith('/staged')
+        ? json(409, {
+            error: { code: 'stale_base', message: 'Draft base changed' },
+          })
+        : json(200, ACCEPTED),
+    );
+    // CLI-SUBMIT-12
+    await expect(submit(dir)).rejects.toMatchObject({
+      message:
+        'Builder submit create failed (409): Draft base changed. Run `npx cavuno@latest builder pull`, resolve any conflicts and commit, then submit again.',
+      exitCode: 7,
+    });
+    expect(manifestOf(dir).baseVersionId).toBe('version_1');
+  });
+
+  it('maps the daily build limit to exit 5', async () => {
+    const dir = D();
+    const M =
       'Daily build limit reached: 100 agent builds per board per UTC day. Resets at 2026-10-08T00:00:00.000Z.';
-    vi.mocked(globalThis.fetch)
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { operationId: 'operation_1', status: 'created' },
-          { status: 201 },
-        ),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ operationId: 'operation_1', status: 'uploaded' }),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json(
-          {
-            error: {
-              code: 'daily_build_limit',
-              message,
-              details: { limit: 100, resetsAtMs: 1_791_417_600_000 },
-            },
+    serveDefault(() =>
+      json(
+        429,
+        {
+          error: {
+            code: 'daily_build_limit',
+            message: M,
+            details: { limit: 100, resetsAtMs: 1791417600000 },
           },
-          { status: 429, headers: { 'Retry-After': '3600' } },
-        ),
-      );
-    await expect(run()).rejects.toMatchObject({
-      message: `Builder submit failed (429): ${message}`,
+        },
+        { 'Retry-After': '3600' },
+      ),
+    );
+    // CLI-SUBMIT-11
+    await expect(submit(dir)).rejects.toMatchObject({
+      message: `Builder submit failed (429): ${M}`,
       exitCode: 5,
     });
   });
 
-  it('tells the agent to pull when create already sees a stale base', async () => {
-    vi.mocked(globalThis.fetch).mockImplementationOnce(async () =>
-      Response.json(
-        { error: { code: 'stale_base', message: 'Draft base changed' } },
-        { status: 409 },
-      ),
-    );
-    await expect(run()).rejects.toMatchObject({
-      message: expect.stringMatching(
-        /Draft base changed\. Run `npx cavuno@latest builder pull`/,
-      ),
-      exitCode: 7,
-    });
-  });
-
-  it('changes the idempotency key when source changes and accepts no_changes', async () => {
-    await run();
-    const firstKey = JSON.parse(
-      vi.mocked(globalThis.fetch).mock.calls[0]![1]!.body as string,
-    ).idempotencyKey;
-    writeFileSync(join(directory, 'new-file.ts'), 'export {};\n');
-    vi.mocked(globalThis.fetch)
-      .mockImplementationOnce(async () =>
-        Response.json(
-          { operationId: 'operation_2', status: 'created' },
-          { status: 201 },
-        ),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ operationId: 'operation_2', status: 'uploaded' }),
-      )
-      .mockImplementationOnce(async () =>
-        Response.json({ kind: 'no_changes' }),
-      );
-    await run();
-    const secondKey = JSON.parse(
-      vi.mocked(globalThis.fetch).mock.calls[3]![1]!.body as string,
-    ).idempotencyKey;
-    expect(secondKey).not.toBe(firstKey);
-    expect(console.log).toHaveBeenLastCalledWith(
-      JSON.stringify({ kind: 'no_changes' }, null, 2),
-    );
-  });
-
-  it('keeps the same retry key after an unconfirmed network failure', async () => {
-    vi.mocked(globalThis.fetch).mockRejectedValueOnce(
-      new Error('connection lost'),
-    );
-    await expect(run()).rejects.toThrow('connection lost');
-    await run();
-    const calls = vi.mocked(globalThis.fetch).mock.calls;
-    expect(JSON.parse(calls[0]![1]!.body as string).idempotencyKey).toBe(
-      JSON.parse(calls[1]![1]!.body as string).idempotencyKey,
-    );
-  });
-  it('submits what Git sees: no ignored dev state, no deleted tracked files', async () => {
-    writeFileSync(join(directory, '.gitignore'), '.wrangler\nsrc/paraglide\n');
-    mkdirSync(join(directory, 'src', 'paraglide'), { recursive: true });
-    writeFileSync(join(directory, 'src', 'old.ts'), 'old\n');
-    writeFileSync(join(directory, 'src', 'paraglide', 'en.js'), 'generated');
-    builderGit(directory, ['add', '--all', '--force', '--', '.']);
-    builderGit(directory, ['commit', '--quiet', '-m', 'checkout']);
-    // Force-added ignored files stay tracked, as checkout's baseline does.
-    writeFileSync(join(directory, 'src', 'kept.ts'), 'untracked\n');
-    rmSync(join(directory, 'src', 'old.ts'));
-    mkdirSync(join(directory, '.wrangler', 'state', 'v3', 'd1'), {
-      recursive: true,
-    });
-    writeFileSync(
-      join(directory, '.wrangler', 'state', 'v3', 'd1', 'db.sqlite-wal'),
-      'dev server state',
-    );
-
-    await run();
-
-    const body = JSON.parse(
-      vi.mocked(globalThis.fetch).mock.calls[1]![1]!.body as string,
-    ) as { source: { files: Array<{ path: string }> } };
-    expect(body.source.files.map((file) => file.path)).toEqual([
+  it('sends what Git sees: tracked and unignored untracked files, minus deletions', async () => {
+    const dir = D();
+    write(dir, '.gitignore', '.wrangler\nsrc/paraglide\n');
+    write(dir, 'src/old.ts', 'old\n');
+    write(dir, 'src/paraglide/en.js', 'generated');
+    builderGit(dir, ['add', '--all', '--force', '--', '.']);
+    builderGit(dir, ['commit', '--quiet', '-m', 'checkout']);
+    write(dir, 'src/kept.ts', 'untracked\n');
+    rmSync(join(dir, 'src/old.ts'));
+    write(dir, '.wrangler/state/v3/d1/db.sqlite-wal', 'dev server state');
+    serveDefault();
+    await submit(dir);
+    // CLI-SUBMIT-13
+    expect(payloadPaths(calls[1])).toStrictEqual([
       '.gitignore',
       'package.json',
       'pnpm-lock.yaml',
@@ -439,34 +433,96 @@ describe('builder submit CLI', () => {
     ]);
   });
 
-  it('refuses a tracked file under a symlinked, ignored parent directory', async () => {
-    writeFileSync(join(directory, '.gitignore'), 'src\n');
-    mkdirSync(join(directory, 'src'));
-    writeFileSync(join(directory, 'src', 'x.ts'), 'inside\n');
-    builderGit(directory, ['add', '--all', '--force', '--', '.']);
-    builderGit(directory, ['commit', '--quiet', '-m', 'checkout']);
-    const outside = mkdtempSync(join(tmpdir(), 'cavuno-cli-outside-'));
-    writeFileSync(join(outside, 'x.ts'), 'outside secret\n');
-    rmSync(join(directory, 'src'), { recursive: true });
-    symlinkSync(outside, join(directory, 'src'));
-
-    await expect(run()).rejects.toThrow(/symbolic link/i);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-    rmSync(outside, { recursive: true, force: true });
+  it('refuses a tracked file reached through a symlinked directory', async () => {
+    const dir = D();
+    write(dir, '.gitignore', 'src\n');
+    write(dir, 'src/x.ts', 'inside\n');
+    builderGit(dir, ['add', '--all', '--force', '--', '.']);
+    builderGit(dir, ['commit', '--quiet', '-m', 'checkout']);
+    const outside = join(dirname(dir), 'outside');
+    write(outside, 'x.ts', 'outside secret\n');
+    rmSync(join(dir, 'src'), { recursive: true });
+    symlinkSync(outside, join(dir, 'src'));
+    serveDefault();
+    // CLI-SUBMIT-14
+    await expect(submit(dir)).rejects.toMatchObject({
+      message:
+        'Builder source contains a symbolic link, submodule or special file: src/x.ts',
+      exitCode: 2,
+    });
+    expect(calls).toHaveLength(0);
   });
 
-  it('refuses a directory that is not a Git repository', async () => {
-    rmSync(join(directory, '.git'), { recursive: true, force: true });
-    mkdirSync(join(directory, '.git'));
-    writeFileSync(
-      join(directory, '.git', 'cavuno-builder.json'),
-      JSON.stringify({
-        boardId: 'board_1',
-        draftId: 'draft_1',
-        baseVersionId: 'version_1',
-      }),
+  it('needs a Git repository', async () => {
+    const dir = D();
+    rmSync(join(dir, '.git'), { recursive: true });
+    mkdirSync(join(dir, '.git'));
+    writeFileSync(join(dir, '.git', 'cavuno-builder.json'), MANIFEST);
+    serveDefault();
+    const error = await errorOf(submit(dir));
+    // CLI-SUBMIT-15
+    expect(error).toMatchObject({ exitCode: 2 });
+    expect((error as CliError).message).toMatch(
+      /^Builder submit needs Git and a Builder checkout repository:/,
     );
-    await expect(run()).rejects.toThrow(/needs Git and a Builder checkout/);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('Builder source policy', () => {
+  it('accepts the approved starter config', () => {
+    for (const [path, contents] of [
+      ['.npmrc', 'min-release-age=1440\n'],
+      ['.dev.vars.example', "CAVUNO_API_URL='http://localhost:3000/v1'\n"],
+      ['.dev.vars.example', 'CAVUNO_API_URL=http://127.0.0.1:3000/v1\n'],
+      ['.dev.vars.example', 'CAVUNO_BOARD=pk_example\nCAVUNO_DEV_TOOLS=0\n'],
+    ] as const) {
+      expect(isSafeBuilderConfig(path, Buffer.from(contents))).toBe(true); // CLI-POLICY-01
+    }
+  });
+
+  it('refuses unsafe config when packaging source', () => {
+    const dir = join(root, `policy${++n}`, 'D');
+    mkdirSync(dir, { recursive: true });
+    builderGit(dir, ['init', '--quiet']);
+    const cases: Array<[string, string]> = [
+      ['.npmrc', 'registry=https://example.com'],
+      ['.npmrc', 'MIN-RELEASE-AGE=0'],
+      ['.npmrc', 'min-release-age=${AGE}'],
+      ['.npmrc', '# empty'],
+      ['.dev.vars.example', '# empty'],
+      ['.dev.vars.example', 'CAVUNO_API_URL=http://example.com'],
+      ['.dev.vars.example', 'CAVUNO_API_URL=http://127.1'],
+      ['.dev.vars.example', 'CAVUNO_API_URL=https://example.com/#'],
+      ['.dev.vars.example', 'CAVUNO_DEV_TOOLS=yes'],
+      ['.dev.vars.example', `CAVUNO_BOARD="pk_example'`],
+      ['.dev.vars.example', 'CAVUNO_BOARD=pk_example\u0000'],
+      ['.dev.vars.example', 'CAVUNO_BOARD=pk_example\rSECRET=secret'],
+    ];
+    for (const [path, contents] of cases) {
+      expect(isSafeBuilderConfig(path, Buffer.from(contents))).toBe(false); // CLI-POLICY-02
+      rmSync(join(dir, '.npmrc'), { force: true });
+      rmSync(join(dir, '.dev.vars.example'), { force: true });
+      writeFileSync(join(dir, path), contents);
+      let error: unknown;
+      try {
+        packageBuilderSource(dir);
+      } catch (e) {
+        error = e;
+      }
+      // CLI-POLICY-02
+      expect(error).toBeInstanceOf(CliError);
+      expect(error).toMatchObject({
+        message: `Unsafe Builder source configuration: ${path}`,
+        exitCode: 2,
+      });
+    }
+  });
+
+  it('refuses oversized and non-UTF-8 config', () => {
+    for (const path of ['.npmrc', '.dev.vars.example']) {
+      expect(isSafeBuilderConfig(path, Buffer.alloc(4097, 35))).toBe(false); // CLI-POLICY-03
+      expect(isSafeBuilderConfig(path, Buffer.from([0xff]))).toBe(false); // CLI-POLICY-03
+    }
   });
 });
