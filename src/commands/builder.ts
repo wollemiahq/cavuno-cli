@@ -37,6 +37,8 @@ import { resolve, join, dirname } from 'node:path';
 const MAX_FILES = 10_000;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_BYTES = 128 * 1024 * 1024;
+const BUILDER_RPC_TIMEOUT_MS = 30_000;
+const BUILDER_TRANSFER_TIMEOUT_MS = 120_000;
 const STALE_BASE_NEXT_STEP =
   '. Run `npx cavuno@latest builder pull`, resolve any conflicts and commit, then submit again.';
 const DOCS_URL = 'https://cavuno.com/docs/ai-website-builder/coding-agents';
@@ -104,6 +106,7 @@ async function fetchVersion(
   const response = await fetch(`${url}/${action}`, {
     method: action === 'publish' ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(BUILDER_RPC_TIMEOUT_MS),
   });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -218,6 +221,7 @@ async function completeStagedSubmission(
     const response = await fetch(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, Prefer: 'respond-async' },
+      signal: AbortSignal.timeout(BUILDER_RPC_TIMEOUT_MS),
     });
     const data: unknown = await response.json().catch(() => null);
     const pending = [202, 502, 503, 504].includes(response.status);
@@ -286,6 +290,7 @@ function apiErrorMessage(data: unknown): string | undefined {
 async function discoverBoardId(baseUrl: string, key: string): Promise<string> {
   const response = await fetch(`${baseUrl}/builder/boards`, {
     headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(BUILDER_RPC_TIMEOUT_MS),
   });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok)
@@ -321,6 +326,7 @@ async function fetchSnapshot(
   const response = await fetch(url, {
     ...init,
     headers: { Authorization: `Bearer ${key}` },
+    signal: init.signal ?? AbortSignal.timeout(BUILDER_TRANSFER_TIMEOUT_MS),
   });
   if (!response.ok) {
     const data: unknown = await response.json().catch(() => null);
@@ -556,7 +562,7 @@ export function registerBuilderCommand(root: Command): void {
       .action(async function (this: Command, opts: { directory?: string }) {
         const directory = resolve(opts.directory ?? '.');
         promotePendingBase(directory);
-        const { manifest, files, body, idempotencyKey } =
+        const { manifest, rawFiles, body, idempotencyKey } =
           buildBuilderSubmission(directory);
         const key = builderApiKey();
         const global = this.optsWithGlobals<{
@@ -575,6 +581,7 @@ export function registerBuilderCommand(root: Command): void {
             Authorization: `Bearer ${key}`,
             'Content-Type': 'application/json',
           },
+          signal: AbortSignal.timeout(BUILDER_RPC_TIMEOUT_MS),
           body: JSON.stringify({
             baseVersionId: manifest.baseVersionId,
             idempotencyKey,
@@ -614,6 +621,7 @@ export function registerBuilderCommand(root: Command): void {
               Authorization: `Bearer ${key}`,
               'Content-Type': 'application/json',
             },
+            signal: AbortSignal.timeout(BUILDER_TRANSFER_TIMEOUT_MS),
             body,
           });
           if (!upload.ok) {
@@ -640,7 +648,7 @@ export function registerBuilderCommand(root: Command): void {
             }
             advanceBuilderManifest(directory, manifest, versionId);
             try {
-              recordSubmittedBase(directory, files);
+              recordSubmittedBase(directory, rawFiles);
             } catch {
               process.stderr.write(
                 'Warning: could not record the submitted tree in local Git; the next pull merges from an older base.\n',
@@ -738,12 +746,27 @@ export function registerBuilderCommand(root: Command): void {
           {},
           'pull',
         );
-        const files = decodeSnapshot(
-          snapshot,
-          manifest.boardId,
-          manifest.draftId,
-        );
-        const versionId = snapshot.baseVersionId;
+        // Validate the snapshot envelope before short-circuiting so mismatched
+        // or malformed responses still fail closed without decoding up to
+        // 128 MiB of base64 files on an up-to-date pull.
+        const rawSnapshot = snapshot as Partial<Snapshot> | null;
+        if (
+          !rawSnapshot ||
+          typeof rawSnapshot !== 'object' ||
+          rawSnapshot.object !== 'builder_source_snapshot' ||
+          rawSnapshot.boardId !== manifest.boardId ||
+          rawSnapshot.draftId !== manifest.draftId ||
+          typeof rawSnapshot.baseVersionId !== 'string' ||
+          !rawSnapshot.baseVersionId ||
+          !Array.isArray(rawSnapshot.files) ||
+          rawSnapshot.files.length > MAX_FILES
+        ) {
+          throw new CliError(
+            'Invalid Builder snapshot response or board/draft mismatch.',
+            10,
+          );
+        }
+        const versionId = rawSnapshot.baseVersionId;
         const result = {
           directory,
           boardId: manifest.boardId,
@@ -754,6 +777,11 @@ export function registerBuilderCommand(root: Command): void {
           print({ ...result, status: 'up_to_date' }, global.format ?? 'json');
           return;
         }
+        const files = decodeSnapshot(
+          snapshot,
+          manifest.boardId,
+          manifest.draftId,
+        );
         // The pulled version as a child of the current base, merged against
         // that base explicitly so only Cavuno's changes since it apply.
         const base = git(['rev-parse', '--verify', `${BASE_REF}^{commit}`]);
